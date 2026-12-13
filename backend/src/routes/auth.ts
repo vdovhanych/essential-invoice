@@ -5,6 +5,7 @@ import jwt from 'jsonwebtoken';
 import crypto from 'crypto';
 import multer from 'multer';
 import rateLimit from 'express-rate-limit';
+import { normalizeLogo, storedLogo } from '../utils/logo';
 import { query } from '../db/init';
 import { authenticateToken, AuthRequest } from '../middleware/auth';
 import { getJwtSecret } from '../utils/jwt';
@@ -15,11 +16,11 @@ const upload = multer({
   storage: multer.memoryStorage(),
   limits: { fileSize: 2 * 1024 * 1024 }, // 2MB limit
   fileFilter: (_req, file, cb) => {
-    const allowedTypes = ['image/png', 'image/jpeg', 'image/jpg', 'image/svg+xml'];
+    const allowedTypes = ['image/png', 'image/jpeg', 'image/jpg'];
     if (allowedTypes.includes(file.mimetype)) {
       cb(null, true);
     } else {
-      cb(new Error('Invalid file type. Only PNG, JPG, and SVG are allowed.'));
+      cb(new Error('Invalid file type. Only PNG and JPG are allowed.'));
     }
   }
 });
@@ -28,7 +29,7 @@ export const authRouter: ReturnType<typeof Router> = Router();
 
 // Register
 authRouter.post('/register',
-  body('email').isEmail().normalizeEmail(),
+  body('email').trim().isEmail().normalizeEmail(),
   body('password').isLength({ min: 8 }),
   body('name').trim().notEmpty(),
   async (req: Request, res: Response) => {
@@ -54,7 +55,7 @@ authRouter.post('/register',
       const result = await query(
         `INSERT INTO users (email, password_hash, name, language)
          VALUES ($1, $2, $3, $4)
-         RETURNING id, email, name`,
+         RETURNING id, email, name, session_version`,
         [email, passwordHash, name, userLanguage]
       );
 
@@ -67,7 +68,7 @@ authRouter.post('/register',
       );
 
       // Generate token
-      const token = jwt.sign({ userId: user.id, email: user.email }, getJwtSecret(), { expiresIn: '7d' });
+      const token = jwt.sign({ userId: user.id, email: user.email, sessionVersion: user.session_version }, getJwtSecret(), { expiresIn: '7d' });
 
       // Send welcome email (fire-and-forget)
       if (isGlobalSmtpConfigured()) {
@@ -97,7 +98,7 @@ const loginLimiter = rateLimit({
 // Login
 authRouter.post('/login',
   loginLimiter,
-  body('email').isEmail().normalizeEmail(),
+  body('email').trim().isEmail().normalizeEmail(),
   body('password').notEmpty(),
   async (req: Request, res: Response) => {
     const errors = validationResult(req);
@@ -109,7 +110,7 @@ authRouter.post('/login',
 
     try {
       const result = await query(
-        'SELECT id, email, name, password_hash FROM users WHERE email = $1',
+        'SELECT id, email, name, password_hash, session_version FROM users WHERE email = $1',
         [email]
       );
 
@@ -124,7 +125,7 @@ authRouter.post('/login',
         return res.status(401).json({ error: 'Invalid email or password' });
       }
 
-      const token = jwt.sign({ userId: user.id, email: user.email }, getJwtSecret(), { expiresIn: '7d' });
+      const token = jwt.sign({ userId: user.id, email: user.email, sessionVersion: user.session_version }, getJwtSecret(), { expiresIn: '7d' });
 
       res.json({
         user: { id: user.id, email: user.email, name: user.name },
@@ -257,7 +258,15 @@ authRouter.post('/change-password', authenticateToken,
       }
 
       const newHash = await bcrypt.hash(newPassword, 12);
-      await query('UPDATE users SET password_hash = $1, updated_at = CURRENT_TIMESTAMP WHERE id = $2', [newHash, req.userId]);
+      const changed = await query(`
+        WITH changed AS (
+          UPDATE users SET password_hash = $1, session_version = session_version + 1, updated_at = CURRENT_TIMESTAMP
+          WHERE id = $2 AND password_hash = $3 RETURNING id
+        ), revoked AS (
+          UPDATE password_reset_tokens SET used_at = CURRENT_TIMESTAMP
+          WHERE user_id IN (SELECT id FROM changed) AND used_at IS NULL
+        ) SELECT id FROM changed`, [newHash, req.userId, result.rows[0].password_hash]);
+      if (!changed.rows.length) return res.status(401).json({ error: 'Password changed; sign in again' });
 
       res.json({ message: 'Password changed successfully' });
     } catch (error) {
@@ -277,7 +286,7 @@ const forgotPasswordLimiter = rateLimit({
 // Forgot password
 authRouter.post('/forgot-password',
   forgotPasswordLimiter,
-  body('email').isEmail().normalizeEmail(),
+  body('email').trim().isEmail().normalizeEmail(),
   async (req: Request, res: Response) => {
     const genericResponse = { message: 'RESET_EMAIL_SENT' };
 
@@ -361,21 +370,17 @@ authRouter.post('/reset-password',
         return res.status(400).json({ error: 'RESET_LINK_EXPIRED' });
       }
 
-      // Hash new password and update
       const passwordHash = await bcrypt.hash(password, 12);
-      await query(
-        'UPDATE users SET password_hash = $1, updated_at = CURRENT_TIMESTAMP WHERE id = $2',
-        [passwordHash, resetToken.user_id]
-      );
-
-      // Mark token as used
-      await query(
-        'UPDATE password_reset_tokens SET used_at = CURRENT_TIMESTAMP WHERE id = $1',
-        [resetToken.id]
-      );
-
-      // Clean up expired tokens
-      await query('DELETE FROM password_reset_tokens WHERE expires_at < CURRENT_TIMESTAMP');
+      // Claim the reset token and revoke sessions atomically, including concurrent retries.
+      const changed = await query(`
+        WITH claimed AS (
+          UPDATE password_reset_tokens SET used_at = CURRENT_TIMESTAMP
+          WHERE id = $1 AND used_at IS NULL AND expires_at > CURRENT_TIMESTAMP
+          RETURNING user_id
+        )
+        UPDATE users SET password_hash = $2, session_version = session_version + 1, updated_at = CURRENT_TIMESTAMP
+        WHERE id IN (SELECT user_id FROM claimed) RETURNING id`, [resetToken.id, passwordHash]);
+      if (!changed.rows.length) return res.status(400).json({ error: 'RESET_LINK_INVALID' });
 
       res.json({ message: 'PASSWORD_RESET_SUCCESS' });
     } catch (error) {
@@ -385,29 +390,15 @@ authRouter.post('/reset-password',
   }
 );
 
-// Get logo image (supports token via query param for img src usage)
-authRouter.get('/me/logo', async (req: Request, res: Response) => {
+// Logo requests use the same header authentication as other API requests.
+authRouter.get('/me/logo', authenticateToken, async (req: AuthRequest, res: Response) => {
+  res.set('Cache-Control', 'no-store');
+  res.set('X-Content-Type-Options', 'nosniff');
+  res.set('Content-Security-Policy', "default-src 'none'; sandbox");
   try {
-    // Accept token from header or query parameter
-    const authHeader = req.headers.authorization;
-    const queryToken = req.query.token as string;
-    const token = authHeader?.startsWith('Bearer ') ? authHeader.slice(7) : queryToken;
-
-    if (!token) {
-      return res.status(401).json({ error: 'No token provided' });
-    }
-
-    let userId: string;
-    try {
-      const decoded = jwt.verify(token, getJwtSecret()) as { userId: string };
-      userId = decoded.userId;
-    } catch {
-      return res.status(401).json({ error: 'Invalid token' });
-    }
-
     const result = await query(
       'SELECT logo_data, logo_mime_type FROM users WHERE id = $1',
-      [userId]
+      [req.userId]
     );
 
     if (result.rows.length === 0 || !result.rows[0].logo_data) {
@@ -415,10 +406,10 @@ authRouter.get('/me/logo', async (req: Request, res: Response) => {
     }
 
     const { logo_data, logo_mime_type } = result.rows[0];
-    const logoBuffer = Buffer.from(logo_data, 'base64');
+    const logoBuffer = await storedLogo(logo_data, logo_mime_type);
+    if (!logoBuffer) return res.status(404).json({ error: 'Please upload a PNG or JPG logo' });
 
-    res.set('Content-Type', logo_mime_type);
-    res.set('Cache-Control', 'private, max-age=3600');
+    res.set('Content-Type', 'image/png');
     res.send(logoBuffer);
   } catch (error) {
     console.error('Get logo error:', error);
@@ -433,8 +424,11 @@ authRouter.post('/me/logo', authenticateToken, upload.single('logo'), async (req
       return res.status(400).json({ error: 'No file uploaded' });
     }
 
-    const logoData = req.file.buffer.toString('base64');
-    const logoMimeType = req.file.mimetype;
+    let normalized: Buffer;
+    try { normalized = await normalizeLogo(req.file.buffer, req.file.mimetype); }
+    catch { return res.status(400).json({ error: 'Invalid logo. Upload a PNG or JPG image up to 2 MB and 16 megapixels.' }); }
+    const logoData = normalized.toString('base64');
+    const logoMimeType = 'image/png';
 
     await query(
       'UPDATE users SET logo_data = $1, logo_mime_type = $2, updated_at = CURRENT_TIMESTAMP WHERE id = $3',

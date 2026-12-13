@@ -6,6 +6,8 @@ Requests share a limit of **1,000 requests per IP per 15 minutes**, except `/api
 
 ## Authentication
 
+Registration, login, and password reset requests trim surrounding email whitespace before validation and the existing email normalization. Existing email validation still applies after trimming.
+
 - `POST /api/auth/register` - Register new user (sends welcome email if global SMTP configured)
 - `POST /api/auth/login` - Login
 - `GET /api/auth/me` - Get current user
@@ -14,8 +16,8 @@ Requests share a limit of **1,000 requests per IP per 15 minutes**, except `/api
 - `POST /api/auth/forgot-password` - Request password reset email
 - `POST /api/auth/reset-password` - Reset password with token
 - `DELETE /api/auth/me` - Delete account (requires password confirmation)
-- `GET /api/auth/me/logo` - Get user logo image
-- `POST /api/auth/me/logo` - Upload user logo (multipart form data)
+- `GET /api/auth/me/logo` - Get user logo image (Bearer header required; query tokens are not accepted)
+- `POST /api/auth/me/logo` - Upload user logo (multipart form data; PNG/JPEG, at most 2 MB and 16 megapixels; decoded and normalized to PNG)
 - `DELETE /api/auth/me/logo` - Delete user logo
 
 Both `GET /api/auth/me` and `PUT /api/auth/me` responses include read-only `vatFilingStatus` (`payer`, `identified`, `nonpayer`, or `null` before taxpayer setup), alongside `vatPayer`. This exposes only the saved registration status, not the taxpayer profile. Update that status through `/api/vat-filings/profile`; ordinary profile updates preserve it. The Settings VAT filing card is visible when `vatPayer` is true or `vatFilingStatus` is `identified`. Accountant ZIP exports remain available to all users.
@@ -181,3 +183,6 @@ Issued invoices with payments before their tax point are included for review in 
 Expense POST/PUT accepts optional `vatBreakdown: [{ rate, base, tax }]`. Values have at most two decimals; negative/non-finite values are rejected. The server sums recorded base and VAT rather than recomputing supplier VAT, and maintains EUR `exchange_rate`/`total_czk` through the existing conversion service. Responses expose `vatBreakdown`. Legacy single-rate requests remain supported. Financial edits to an existing mixed-rate expense must include the breakdown; they cannot silently flatten its tax buckets. Changing tax-relevant source data invalidates the filing review fingerprint.
 
 Invoice and expense list/detail responses return `issueDate`, `dueDate`, and `deliveryDate` as date-only `YYYY-MM-DD` values (nullable where applicable), preserving the PostgreSQL calendar date rather than serializing a local-midnight timestamp into the previous UTC day. Lifecycle timestamps such as `paidAt` retain their timestamp representation.
+
+Password changes and successful resets revoke all existing login tokens. A password change requires signing in again. Invalid, expired, revoked and deleted-account sessions return HTTP 401.
+Settings responses include `aiAllowedBaseUrls`. Saving an unapproved AI base URL returns 400 (`AI_ENDPOINT_NOT_ALLOWED`). The same check runs before every AI request, including legacy stored settings.
