@@ -1,3 +1,4 @@
+import { storedLogo } from '../utils/logo';
 import { summarizeStoredTax, LineItem } from '../utils/money';
 import QRCode from 'qrcode';
 import { query } from '../db/init';
@@ -7,16 +8,15 @@ import { t, formatDateLocale, formatCurrencyLocale } from '../i18n/translations'
 // PNG decoding in pdfmake 0.3.12 (including payment QR codes and logos).
 // eslint-disable-next-line @typescript-eslint/no-var-requires
 const pdfmake = require('pdfmake');
-const vfsFonts = require('pdfmake/build/vfs_fonts.js');
-for (const [filename, data] of Object.entries(vfsFonts)) {
-  pdfmake.virtualfs.writeFileSync(filename, Buffer.from(data as string, 'base64'));
-}
+// Register the bundled fonts as buffers without relying on pdfmake's private filesystem.
+const vfsFonts: Record<string, string> = require('pdfmake/build/vfs_fonts.js');
+const font = (name: string) => Buffer.from(vfsFonts[name], 'base64');
 pdfmake.addFonts({
   Roboto: {
-    normal: 'Roboto-Regular.ttf',
-    bold: 'Roboto-Medium.ttf',
-    italics: 'Roboto-Italic.ttf',
-    bolditalics: 'Roboto-MediumItalic.ttf',
+    normal: font('Roboto-Regular.ttf'),
+    bold: font('Roboto-Medium.ttf'),
+    italics: font('Roboto-Italic.ttf'),
+    bolditalics: font('Roboto-MediumItalic.ttf'),
   },
 });
 // All resources are embedded. Switching to the server renderer must not
@@ -94,9 +94,9 @@ async function generateQRCodeDataURL(data: string): Promise<string> {
   }
 }
 
-function getLogoDataUrl(logoData: string | null, logoMimeType: string | null): string | null {
-  if (!logoData || !logoMimeType) return null;
-  return `data:${logoMimeType};base64,${logoData}`;
+async function getLogoDataUrl(logoData: string | null, logoMimeType: string | null): Promise<string | null> {
+  const logo = await storedLogo(logoData, logoMimeType);
+  return logo ? `data:image/png;base64,${logo.toString('base64')}` : null;
 }
 
 const BLUE = '#2563eb';
@@ -487,7 +487,7 @@ export async function generateInvoicePDF(invoiceId: string, userId: string): Pro
   );
 
   // Get logo as data URL if exists
-  const userLogoDataUrl = getLogoDataUrl(row.user_logo_data, row.user_logo_mime_type);
+  const userLogoDataUrl = await getLogoDataUrl(row.user_logo_data, row.user_logo_mime_type);
 
   const invoiceData: InvoiceData = {
     id: row.id,
