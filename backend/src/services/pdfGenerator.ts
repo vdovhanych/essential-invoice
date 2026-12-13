@@ -8,16 +8,15 @@ import { t, formatDateLocale, formatCurrencyLocale } from '../i18n/translations'
 // PNG decoding in pdfmake 0.3.12 (including payment QR codes and logos).
 // eslint-disable-next-line @typescript-eslint/no-var-requires
 const pdfmake = require('pdfmake');
-const vfsFonts = require('pdfmake/build/vfs_fonts.js');
-for (const [filename, data] of Object.entries(vfsFonts)) {
-  pdfmake.virtualfs.writeFileSync(filename, Buffer.from(data as string, 'base64'));
-}
+// Register the bundled fonts as buffers without relying on pdfmake's private filesystem.
+const vfsFonts: Record<string, string> = require('pdfmake/build/vfs_fonts.js');
+const font = (name: string) => Buffer.from(vfsFonts[name], 'base64');
 pdfmake.addFonts({
   Roboto: {
-    normal: 'Roboto-Regular.ttf',
-    bold: 'Roboto-Medium.ttf',
-    italics: 'Roboto-Italic.ttf',
-    bolditalics: 'Roboto-MediumItalic.ttf',
+    normal: font('Roboto-Regular.ttf'),
+    bold: font('Roboto-Medium.ttf'),
+    italics: font('Roboto-Italic.ttf'),
+    bolditalics: font('Roboto-MediumItalic.ttf'),
   },
 });
 // All resources are embedded. Switching to the server renderer must not

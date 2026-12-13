@@ -268,6 +268,7 @@ describe('server invoice renderer compatibility', () => {
       const buffer = await renderInvoicePDF(fixture);
       expect(buffer.subarray(0, 5).toString()).toBe('%PDF-');
       expect(buffer.length).toBeGreaterThan(1000);
+      expect(buffer.toString('latin1')).toContain('/FontFile2');
     } finally {
       vi.unstubAllGlobals();
     }
