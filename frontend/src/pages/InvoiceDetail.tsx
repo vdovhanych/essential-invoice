@@ -814,7 +814,7 @@ interface TimelineEvent {
   state: 'done' | 'danger' | 'pending';
 }
 
-function Timeline({ invoice, t }: { invoice: Invoice; t: (key: string, opts?: Record<string, unknown>) => string }) {
+function Timeline({ invoice, t }: { invoice: Invoice; t: (key: string) => string }) {
   const events: TimelineEvent[] = [
     {
       key: 'created',
