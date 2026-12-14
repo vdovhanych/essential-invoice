@@ -474,7 +474,7 @@ function EmptyState({
   filtered,
   onClearFilters,
 }: {
-  t: (key: string, opts?: Record<string, unknown>) => string;
+  t: (key: string) => string;
   filtered: boolean;
   onClearFilters: () => void;
 }) {

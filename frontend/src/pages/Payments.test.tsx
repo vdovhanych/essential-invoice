@@ -1,6 +1,7 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
-import { render, screen, fireEvent, waitFor } from '@testing-library/react';
+import { act, render, screen, fireEvent, waitFor } from '@testing-library/react';
 import { BrowserRouter } from 'react-router-dom';
+import i18n from '../i18n/i18n';
 import Payments from './Payments';
 
 // Mock sonner
@@ -264,6 +265,21 @@ describe('Payments Component', () => {
     // Only first payment should be visible (sender name is "Test Client")
     expect(screen.getAllByText('Test Client').length).toBeGreaterThan(0);
     expect(screen.queryAllByText('Another Client')).toHaveLength(0);
+  });
+
+  it('updates both mobile and desktop empty states when the language changes', async () => {
+    mockGet.mockResolvedValueOnce([]);
+    renderWithRouter(<Payments />);
+    expect(await screen.findAllByText('Žádné platby nenalezeny')).toHaveLength(2);
+
+    const originalLanguage = i18n.language;
+    try {
+      await act(async () => { await i18n.changeLanguage('en'); });
+      expect(screen.getAllByText('No payments found')).toHaveLength(2);
+      expect(screen.queryAllByText('Žádné platby nenalezeny')).toHaveLength(0);
+    } finally {
+      await act(async () => { await i18n.changeLanguage(originalLanguage); });
+    }
   });
 
   it('distinguishes a filtered miss from having no payments', async () => {
