@@ -1,6 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import express from 'express';
 import request from 'supertest';
+import { doc } from '../test/fixtures/vatFiling';
 import { fingerprint } from '../services/vatFilingData';
 const mocks = vi.hoisted(() => ({
   query: vi.fn(),
@@ -52,6 +53,50 @@ beforeEach(() => {
   mocks.load.mockResolvedValue(structuredClone(snapshot));
   mocks.dbQuery.mockResolvedValue({ rows: [] });
 });
+describe('VAT dashboard', () => {
+  it('uses the owner’s return rows, excludes unresolved costs and drafts and exposes no source data', async () => {
+    const cost = doc({ id: 'expense', direction: 'received', lines: [], base: 100, tax: 21, total: 121,
+      buckets: [{ rate: 21, base: 100, tax: 21 }] });
+    Object.assign(cost.metadata!, { deduction: 'full', deductibleTax: 21, claimPeriod: '2026-08' });
+    const invalid = structuredClone(cost);
+    invalid.id = 'bad';
+    invalid.metadata!.deductibleTax = 1;
+    mocks.load.mockResolvedValueOnce({ ...snapshot, documents: [
+      doc(), cost, invalid, doc({ id: 'missing', metadata: null }),
+      doc({ id: 'draft', status: 'draft' }),
+    ] });
+    const r = await request(app).get('/vat-filings/summary?period=2026-08').set('x-test-user', other).expect(200);
+    expect(mocks.load).toHaveBeenCalledWith(expect.anything(), other);
+    expect(r.headers['cache-control']).toContain('no-store');
+    expect(r.body).toEqual({ period: '2026-08', from: '2026-08-01', to: '2026-08-31',
+      outputVat: 2100, deduction: 21, payable: 2079, excess: 0,
+      excludedDocuments: 2, drafts: 1, hasFilingBlockers: false });
+  });
+
+  it('counts delayed deductions once and distinguishes a refund from tax due', async () => {
+    const cost = doc({ direction: 'received', lines: [], status: 'unpaid' });
+    Object.assign(cost.metadata!, { deduction: 'partial', businessPercent: 50, deductibleTax: 1050, claimPeriod: '2026-09' });
+    mocks.load.mockResolvedValue({ ...snapshot, profile: { ...profile, effectiveFrom: '2026-08-01' }, documents: [cost] });
+    const august = await request(app).get('/vat-filings/summary?period=2026-08').expect(200);
+    expect(august.body.deduction).toBe(0);
+    const september = await request(app).get('/vat-filings/summary?period=2026-09').expect(200);
+    expect(september.body).toMatchObject({ deduction: 1050, excess: 1050, payable: 0 });
+  });
+
+  it('honors partial periods and quarterly frequency and rejects invalid periods or missing setup', async () => {
+    mocks.load.mockResolvedValueOnce({ ...snapshot, profile: { ...profile, effectiveFrom: '2027-01-15' } });
+    expect((await request(app).get('/vat-filings/summary?period=2027-01').expect(200)).body.from).toBe('2027-01-15');
+    for (const p of ['2025-02', '2027-13', '2026-Q3', '']) {
+      await request(app).get('/vat-filings/summary?period=' + p).expect(400);
+    }
+    mocks.load.mockResolvedValueOnce({ ...snapshot, profile: null });
+    await request(app).get('/vat-filings/summary?period=2026-07').expect(409);
+    mocks.load.mockResolvedValueOnce({ ...snapshot, profile: { ...profile, frequency: 'quarterly', effectiveFrom: '2024-01-01' } });
+    expect((await request(app).get('/vat-filings/summary?period=2026-Q3').expect(200)).body)
+      .toMatchObject({ from: '2026-07-01', to: '2026-09-30', outputVat: 0, deduction: 0 });
+  });
+});
+
 describe('user-scoped immutable VAT exports', () => {
   it('stores the exact validated XML and a consistent snapshot in one transaction', async () => {
     mocks.dbQuery.mockImplementation(async (sql: string) => ({

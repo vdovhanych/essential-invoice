@@ -404,13 +404,14 @@ describe('Auth Routes', () => {
       const token = jwt.sign({ userId, email: 'test@example.com' }, 'test-secret-at-least-16-chars');
       mockedQuery.mockResolvedValueOnce({ rows: [{
         id: userId, email: 'test@example.com', name: 'Test User',
-        vat_payer: status === 'payer', vat_filing_status: status, vat_effective_from: '2025-01-01',
+        vat_payer: status === 'payer', vat_filing_status: status, vat_effective_from: '2025-01-01', vat_filing_frequency: 'monthly',
       }] } as any);
       const response = await request(app)[method]('/auth/me')
         .set('Authorization', `Bearer ${token}`)
         .send(method === 'put' ? { name: 'Test User', vatFilingStatus: 'ignored' } : undefined);
       expect(response.status).toBe(200);
       expect(response.body.vatFilingStatus).toBe(status);
+      expect(response.body.vatFilingFrequency).toBe('monthly');
       expect(response.body.vatFilingEffectiveFrom).toBe('2025-01-01');
       expect(response.body.vatPayer).toBe(status === 'payer');
       expect(response.body).not.toHaveProperty('vatFilingProfile');

@@ -291,6 +291,41 @@ describe.skipIf(!urlString)('development scenarios on PostgreSQL', () => {
     }
   });
 
+  it('saves the expense and claim together and reconciles the dashboard with a real filing snapshot', async () => {
+    const { expenseRouter } = await import('../routes/expenses');
+    const { vatFilingRouter } = await import('../routes/vatFilings');
+    const { loadFilingSnapshot } = await import('../services/vatFilingData');
+    const { reviewFiling } = await import('../services/vatFiling');
+    const [{ userId }] = await seed(pool, { ...options, email: secondEmail, scenarios: ['vat'] });
+    const app = express();
+    app.use(express.json());
+    app.use((req, _res, next) => { Object.assign(req, { userId }); next(); });
+    app.use('/expenses', expenseRouter);
+    app.use('/vat-filings', vatFilingRouter);
+    const clientId = (await pool.query('SELECT id FROM clients WHERE user_id = $1 LIMIT 1', [userId])).rows[0].id;
+    const sale = { clientId, supplierInvoiceNumber: 'TEST-DIRECT', amount: 1000, vatRate: 21,
+      issueDate: '2027-01-30', dueDate: '2027-02-14', deliveryDate: '2027-01-29',
+      vatBreakdown: [{ rate: 21, base: 1000, tax: 210 }] };
+    const vatReview = { classification: 'domestic', deduction: 'full', receivedDate: '2027-02-02',
+      vatId: 'CZ00000027', claimPeriod: '2027-02' };
+    const summary = async () => (await request(app).get('/vat-filings/summary?period=2027-02').expect(200)).body;
+    const before = await summary();
+    await request(app).post('/expenses').send({ ...sale, vatReview: { ...vatReview, claimPeriod: '2027-01' } }).expect(422);
+    const result = await request(app).post('/expenses').send({ ...sale, vatReview }).expect(201);
+    const snapshot = await loadFilingSnapshot(pool, userId);
+    const matching = snapshot.documents.filter(d => d.sourceNumber === 'TEST-DIRECT');
+    expect(matching).toHaveLength(1);
+    expect(matching[0].id).toBe(result.body.id);
+    expect(matching[0].metadata).toMatchObject({ deductibleTax: 210, reviewedFingerprint: matching[0].fingerprint });
+    expect(reviewFiling(snapshot, '2027-01', 'DPHDP3').rows[63].documents).not.toContain(result.body.id);
+    const feb = reviewFiling(snapshot, '2027-02', 'DPHDP3');
+    expect(feb.rows[40].documents).toContain(result.body.id);
+    const after = await summary();
+    expect(after.deduction).toBe(before.deduction + 210);
+    expect(after.deduction).toBe(feb.rows[63].tax);
+    expect(after.excess).toBe(feb.rows[65].tax);
+  });
+
   it('rolls back a mid-seed SQL failure and allows the exact same request to succeed afterwards', async () => {
     // Scratch database only: fail in the second scenario, after core has finished.
     await pool.query("ALTER TABLE expenses ADD CONSTRAINT seed_test_failure CHECK(description <> 'Seed: mixed-supplier-rounding') NOT VALID");

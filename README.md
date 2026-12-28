@@ -32,6 +32,10 @@ A lightweight, self-hosted invoicing web application designed for Czech freelanc
 
 ### VAT and accounting workflow
 
+The **VAT overview** on the dashboard shows output VAT, deductions and estimated VAT payable or excess for a selected month or quarter. It flags incomplete figures, counts excluded documents and links to the same period in **VAT filings**.
+
+For ordinary domestic purchases, choose a full, proportional or zero deduction when creating an expense. Confirm the tax point, receipt date and claim period where applicable. You can also record a purchase from a Czech nonpayer, leave the decision for later (default), or open the saved document in **VAT filings** for special cases.
+
 Expense VAT breakdown edits keep the single-rate summary in sync. AI extraction refreshes single-rate amounts together, preserving supplier rounding when amounts are unchanged. Existing mixed-rate amounts and currency stay intact, with a reminder to review them manually. Advance receipts for a later supply block VAT filing XML in the receipt period for accountant review.
 
 If an expense changes before its attachment is fetched for an accountant ZIP, the export stops with a retry message to keep its totals and receipt consistent.

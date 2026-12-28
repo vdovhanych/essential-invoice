@@ -1,3 +1,6 @@
+import ExpenseDeduction, { readExpenseReview } from '../components/ExpenseDeduction';
+import { pragueDate } from '../utils/invoiceVat';
+import { roundMoney } from '../utils/money';
 import ExpenseVatEditor, { type ExpenseTaxBucket } from '../components/ExpenseVatEditor';
 import { useState, useEffect } from 'react';
 import { useParams, useNavigate } from 'react-router-dom';
@@ -16,6 +19,7 @@ interface Client {
   companyName: string;
   primaryEmail: string;
   ico: string | null;
+  dic?: string | null;
 }
 
 export default function ExpenseCreate() {
@@ -29,13 +33,15 @@ export default function ExpenseCreate() {
   const [clients, setClients] = useState<Client[]>([]);
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
+  const [extraction, setExtraction] = useState(0);
+  const [reviewError, setReviewError] = useState('');
   const [extracting, setExtracting] = useState(false);
 
   const [formData, setFormData] = useState({
     clientId: '',
     supplierInvoiceNumber: '',
-    issueDate: new Date().toISOString().split('T')[0],
-    dueDate: new Date(Date.now() + 14 * 24 * 60 * 60 * 1000).toISOString().split('T')[0],
+    issueDate: pragueDate(),
+    dueDate: pragueDate(14),
     currency: 'CZK',
     amount: '' as unknown as number,
     vatRate: 21,
@@ -150,6 +156,9 @@ export default function ExpenseCreate() {
 
     try {
       const extracted = await extractExpense(fileData, fileMimeType, fileName || undefined);
+      // A replacement document always requires a fresh deduction decision.
+      setExtraction(value => value + 1);
+      setReviewError('');
       const matchedSupplier = findSupplierClient(clients, extracted.supplierName, extracted.supplierIco);
       // Extraction returns one rate, so it cannot replace a recorded mixed-rate breakdown.
       const preserveMixedVat = (vatBreakdown?.length || 0) > 1;
@@ -180,14 +189,18 @@ export default function ExpenseCreate() {
 
   function calculateVatAmount(): number {
     if (vatBreakdown) return Math.round(vatBreakdown.reduce((s,b)=>s+b.tax,0)*100)/100;
-    return Number(formData.amount) * (Number(formData.vatRate) / 100);
+    return roundMoney(Number(formData.amount) * Number(formData.vatRate) / 100);
   }
 
   function calculateTotal(): number {
     return Number(formData.amount) + calculateVatAmount();
   }
 
-  async function handleSubmit(e: React.FormEvent) {
+  const buckets = vatBreakdown ?? [{
+    rate: Number(formData.vatRate), base: Number(formData.amount) || 0, tax: calculateVatAmount(),
+  }];
+
+  async function handleSubmit(e: React.FormEvent<HTMLFormElement>) {
     e.preventDefault();
 
     if (Number(formData.amount) <= 0) {
@@ -195,6 +208,13 @@ export default function ExpenseCreate() {
       return;
     }
 
+    const values = new FormData(e.currentTarget);
+    const review = isEdit ? undefined : readExpenseReview(values);
+    setReviewError('');
+    if (review?.vatReview.classification === 'domestic' && !formData.supplierInvoiceNumber.trim()) {
+      setReviewError(tVat('issues.document_number'));
+      return;
+    }
     setSaving(true);
 
     try {
@@ -205,11 +225,8 @@ export default function ExpenseCreate() {
         dueDate: formData.dueDate,
         currency: formData.currency,
         amount: Number(formData.amount),
-        vatBreakdown: vatBreakdown || [{
-          rate: Number(formData.vatRate),
-          base: Number(formData.amount),
-          tax: Math.round(calculateVatAmount() * 100) / 100,
-        }],
+        vatBreakdown: buckets,
+        ...review,
         vatRate: Number(formData.vatRate),
         description: formData.description || null,
         notes: formData.notes || null,
@@ -221,13 +238,26 @@ export default function ExpenseCreate() {
       if (isEdit) {
         await api.put(`/expenses/${id}`, payload);
       } else {
-        await api.post('/expenses', payload);
+        const result = await api.post('/expenses', payload);
+        if (values.get('vatDecision') === 'advanced') {
+          navigate('/vat-filings?section=documents&document=' + result.id);
+          return;
+        }
+        if (review && result.deductibleTax != null) {
+          toast.success(tVat('savedDeduction', { amount: formatCurrency(result.deductibleTax) }));
+        }
       }
 
       navigate('/expenses');
     } catch (err: unknown) {
       const error = err as Error;
-      toast.error(error.message || t('create.toast.saveFailed'));
+      if (review && (error as Error & { status?: number }).status === 422) {
+        const message = tVat('issues.' + error.message, { defaultValue: t('create.toast.saveFailed') });
+        setReviewError(message);
+        toast.error(message);
+      } else {
+        toast.error(error.message || t('create.toast.saveFailed'));
+      }
     } finally {
       setSaving(false);
     }
@@ -283,7 +313,7 @@ export default function ExpenseCreate() {
         <h1 className="text-lg font-bold tracking-[-0.02em] text-text">{title}</h1>
       </div>
 
-      <form id="expense-form" onSubmit={handleSubmit}>
+      <form id="expense-form" onSubmit={handleSubmit} onChange={() => setReviewError('')}>
 
         <div className="max-w-[980px] grid grid-cols-1 lg:grid-cols-[1fr_320px] gap-4 lg:gap-5">
           {/* Left column */}
@@ -399,7 +429,7 @@ export default function ExpenseCreate() {
           <details className="mt-4" open={(vatBreakdown?.length || 0) > 1 || undefined}>
             <summary className="cursor-pointer text-sm text-accent py-2">{tVat('editBreakdown')}</summary>
             <ExpenseVatEditor
-              buckets={vatBreakdown || [{rate:Number(formData.vatRate),base:Number(formData.amount)||0,tax:Math.round(calculateVatAmount()*100)/100}]}
+              buckets={buckets}
               onChange={handleVatBreakdownChange}
             />
           </details>
@@ -421,6 +451,13 @@ export default function ExpenseCreate() {
             </div>
           </div>
         </div>
+
+        {!isEdit && (
+          <ExpenseDeduction key={extraction} issueDate={formData.issueDate} currency={formData.currency}
+            supplierId={formData.clientId} supplierDic={clients.find(c => c.id === formData.clientId)?.dic}
+            buckets={buckets} />
+        )}
+        {reviewError && <p role="alert" className="rounded-xl bg-danger-bg p-3 text-sm text-danger">{reviewError}</p>}
 
         {/* Description & notes */}
         <div className="card">

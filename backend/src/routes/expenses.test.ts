@@ -2,8 +2,11 @@ import { describe, it, expect, vi, beforeEach } from 'vitest';
 
 // Mock the database query function
 const mockQuery = vi.fn();
+const dbQuery = vi.fn();
+const release = vi.fn();
 vi.mock('../db/init.js', () => ({
-  query: (...args: unknown[]) => mockQuery(...args)
+  query: (...args: unknown[]) => mockQuery(...args),
+  pool: { connect: async () => ({ query: dbQuery, release }) },
 }));
 
 const mockConvertEurToCzk = vi.fn();
@@ -12,6 +15,8 @@ vi.mock('../services/cnbExchangeRate', () => ({
 }));
 
 // Import after mocking
+import { profile } from '../test/fixtures/vatFiling';
+import { normalizeDocument } from '../services/vatFilingData';
 import { expenseRouter } from './expenses';
 import express from 'express';
 import request from 'supertest';
@@ -31,6 +36,83 @@ app.use('/expenses', expenseRouter);
 describe('Expenses Routes', () => {
   beforeEach(() => {
     vi.clearAllMocks();
+  });
+
+  describe('deduction at creation', () => {
+    const row = {
+      id: 'received', expense_number: 'N1', supplier_invoice_number: 'FV1', currency: 'CZK', status: 'unpaid',
+      delivery_date: '2026-07-31', issue_date: '2026-08-01', due_date: '2026-08-20', amount: '150.00',
+      vat_amount: '26.99', total: '176.99', client_id: null,
+      vat_breakdown: [{ base: 100, rate: 21, tax: 20.99 }, { base: 50, rate: 12, tax: 6 }],
+    };
+    const review = { classification: 'domestic', deduction: 'partial', businessPercent: 50,
+      receivedDate: '2026-08-03', claimPeriod: '2026-08', vatId: 'CZ00000027' };
+    const body = { issueDate: row.issue_date, deliveryDate: row.delivery_date, dueDate: row.due_date,
+      supplierInvoiceNumber: 'FV1', amount: 150, vatBreakdown: row.vat_breakdown, vatReview: review };
+    beforeEach(() => {
+      mockQuery.mockResolvedValueOnce({ rows: [{ count: '0' }] });
+      dbQuery.mockImplementation(async (sql: string) => {
+        if (sql.includes('FROM users')) return { rows: [{ vat_filing_profile: profile, vat_payer: true }] };
+        if (sql.includes('INSERT INTO expenses')) return { rows: [{ ...row }] };
+        return { rows: [] };
+      });
+    });
+
+    it('saves a proportional mixed-rate claim against the persisted fingerprint before commit', async () => {
+      const r = await request(app).post('/expenses').send(body).expect(201);
+      expect(r.body.deductibleTax).toBe(13.5);
+      expect(dbQuery.mock.calls[0][0]).toBe('BEGIN');
+      expect(dbQuery.mock.calls[1][1]).toEqual(['test-user-id']);
+      const [sql, params] = dbQuery.mock.calls[3];
+      expect(sql).toContain('WHERE id = $2 AND user_id = $3');
+      expect(params.slice(1)).toEqual(['received', 'test-user-id']);
+      expect(JSON.parse(params[0])).toMatchObject({
+        ...review, taxPoint: row.delivery_date, deductibleTax: 13.5,
+        reviewedFingerprint: normalizeDocument(row, 'received').fingerprint,
+      });
+      expect(dbQuery).toHaveBeenLastCalledWith('COMMIT');
+      expect(release).toHaveBeenCalledOnce();
+    });
+
+    it.each([
+      [{ businessPercent: 0 }, 'deduction_decision'],
+      [{ businessPercent: 100 }, 'deduction_decision'],
+      [{ deductibleTax: 5000 }, 'deduction_decision'],
+      [{ claimPeriod: '2026-07' }, 'claim_period'],
+      [{ claimPeriod: '2027-01' }, 'claim_period'],
+      [{ receivedDate: '2026-02-30' }, 'receipt_date'],
+      [{ classification: 'eu_service' }, 'unsupported_classification'],
+      [{ vatId: 'DE123' }, 'cz_vat_required'],
+    ])('rolls back invalid review fields %j', async (patch, code) => {
+      const r = await request(app).post('/expenses').send({ ...body, vatReview: { ...review, ...patch } }).expect(422);
+      expect(r.body.error).toBe(code);
+      expect(dbQuery).toHaveBeenLastCalledWith('ROLLBACK');
+      expect(release).toHaveBeenCalledOnce();
+    });
+
+    it('does not trust a payer status from the browser', async () => {
+      dbQuery.mockResolvedValueOnce({ rows: [] }).mockResolvedValueOnce({ rows: [
+        { vat_filing_profile: { ...profile, status: 'identified' }, vat_payer: false },
+      ] });
+      const r = await request(app).post('/expenses').send({ ...body, vatPayer: true }).expect(422);
+      expect(r.body.error).toBe('deduction_status');
+      expect(dbQuery).toHaveBeenLastCalledWith('ROLLBACK');
+    });
+
+    it('rolls back the expense if writing the review fails', async () => {
+      dbQuery.mockImplementation(async (sql: string) => {
+        if (sql.includes('FROM users')) return { rows: [{ vat_filing_profile: profile, vat_payer: true }] };
+        if (sql.includes('INSERT INTO expenses')) return { rows: [{ ...row }] };
+        if (sql.includes('UPDATE expenses')) throw new Error('test write failure');
+        return { rows: [] };
+      });
+      const logger = vi.spyOn(console, 'error').mockImplementation(() => {});
+      try {
+        await request(app).post('/expenses').send(body).expect(500);
+        expect(dbQuery).toHaveBeenLastCalledWith('ROLLBACK');
+        expect(release).toHaveBeenCalledOnce();
+      } finally { logger.mockRestore(); }
+    });
   });
 
   describe('GET /expenses', () => {
