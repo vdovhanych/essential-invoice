@@ -4,7 +4,7 @@ import { MemoryRouter } from 'react-router-dom';
 import { api } from '../utils/api';
 import { formatCurrency } from '../utils/format';
 import i18n from '../i18n/i18n';
-import VatDashboard from './VatDashboard';
+import VatFilings from '../pages/VatFilings';
 
 const auth = vi.hoisted(() => ({ user: {} as Record<string, unknown> }));
 vi.mock('../context/AuthContext', () => ({ useAuth: () => auth }));
@@ -12,7 +12,7 @@ vi.mock('../utils/api', () => ({ api: { get: vi.fn() } }));
 const payer = { id: 'test', vatPayer: true, vatFilingStatus: 'payer', vatFilingFrequency: 'monthly', vatFilingEffectiveFrom: '2027-01-15' };
 const summary = { period: '2027-02', from: '2027-02-01', to: '2027-02-28',
   outputVat: 2100, deduction: 3420, payable: 0, excess: 1320, excludedDocuments: 2, drafts: 1, hasFilingBlockers: false };
-const mount = () => render(<MemoryRouter><VatDashboard /></MemoryRouter>);
+const mount = () => render(<MemoryRouter initialEntries={['/vat-filings']}><VatFilings /></MemoryRouter>);
 
 beforeEach(async () => {
   vi.resetAllMocks();
@@ -59,12 +59,35 @@ it('ignores a stale response and lets the user retry a failed quarter without an
   expect(await screen.findByText('Estimated excess deduction')).toBeVisible();
 });
 
-it('does not request VAT data for a nonpayer and offers setup to legacy payers', () => {
-  auth.user = { vatPayer: false };
-  const page = mount();
-  expect(screen.queryByText('VAT overview')).not.toBeInTheDocument();
+it('opens registration directly for a payer with no filing setup and does not request estimates', async () => {
   auth.user = { vatPayer: true };
-  page.rerender(<MemoryRouter><VatDashboard /></MemoryRouter>);
-  expect(screen.getByRole('link')).toHaveAttribute('href', '/vat-filings?section=profile');
-  expect(api.get).not.toHaveBeenCalled();
+  vi.mocked(api.get).mockImplementation(async path => {
+    if (path.endsWith('/workspace')) return { profile: null, documents: [], vatPayer: true };
+    if (path.endsWith('/code-lists')) return { offices: [], branches: [], countries: [] };
+    return [];
+  });
+  mount();
+  expect(await screen.findByLabelText('First name')).toBeVisible();
+  expect(screen.queryByRole('button', { name: 'Overview' })).not.toBeInTheDocument();
+  expect(api.get).not.toHaveBeenCalledWith(expect.stringContaining('/summary'));
+});
+
+it('carries the same quarter from the overview into filing review and back', async () => {
+  auth.user = { ...payer, vatFilingFrequency: 'quarterly', vatFilingEffectiveFrom: '2024-01-01' };
+  vi.mocked(api.get).mockImplementation(async path => {
+    if (path.endsWith('/workspace')) return {
+      profile: { frequency: 'quarterly', effectiveFrom: '2024-01-01', status: 'payer' }, documents: [], vatPayer: true,
+    };
+    if (path.endsWith('/code-lists')) return { offices: [], branches: [], countries: [] };
+    if (path.includes('/summary')) return { ...summary, period: path.split('=')[1] };
+    return [];
+  });
+  mount();
+  expect(await screen.findByText('Estimated excess deduction')).toBeVisible();
+  expect(api.get).toHaveBeenCalledTimes(1);
+  fireEvent.change(screen.getByRole('combobox'), { target: { value: '2026-Q3' } });
+  fireEvent.click(screen.getByRole('link', { name: 'Review this period' }));
+  expect(await screen.findByRole('radio', { name: /3.*2026/ })).toBeChecked();
+  fireEvent.click(screen.getByRole('button', { name: 'Overview' }));
+  expect(await screen.findByRole('combobox')).toHaveValue('2026-Q3');
 });

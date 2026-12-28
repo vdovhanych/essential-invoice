@@ -1,3 +1,4 @@
+import { showVatNavigation } from '../utils/invoiceVat';
 import { useState, useEffect, Suspense } from 'react';
 import { Link, Outlet, useLocation } from 'react-router-dom';
 import { useTranslation } from 'react-i18next';
@@ -16,7 +17,7 @@ import {
   FileText,
   Users,
   CreditCard,
-  Download,
+  FileCheck2,
   Settings,
   LogOut,
   User,
@@ -85,7 +86,7 @@ export default function Layout() {
 
   const navItems = [
     ...baseNavItems,
-    { path: '/exports', icon: Download, label: t('nav.exports') },
+    ...(showVatNavigation(user) ? [{ path: '/vat-filings', icon: FileCheck2, label: t('nav.vat') }] : []),
     ...(calculatorEnabled ? [{ path: '/calculator', icon: Calculator, label: t('nav.calculator') }] : []),
     { path: '/settings', icon: Settings, label: t('nav.settings') },
   ];
@@ -107,7 +108,6 @@ export default function Layout() {
         <nav className="flex-1 p-3 space-y-1 overflow-y-auto">
           {navItems.map((item) => {
             const isActive = location.pathname === item.path ||
-              (item.path === '/exports' && location.pathname === '/vat-filings') ||
               (item.path !== '/' && location.pathname.startsWith(item.path));
 
             return (

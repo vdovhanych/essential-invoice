@@ -6,7 +6,6 @@ import { formatCurrency, formatDate, getStatusLabel, getStatusColor, getInitials
 import { Plus, FilePlus, CheckCircle, ChevronLeft, ChevronRight } from 'lucide-react';
 import { PageLoader } from '../components/Spinner';
 import { toast } from 'sonner';
-import VatDashboard from '../components/VatDashboard';
 import { useAuth } from '../context/AuthContext';
 
 interface DashboardData {
@@ -240,8 +239,6 @@ export default function Dashboard() {
     const doneCount = checklist.filter(item => item.done).length;
 
     return (
-      <>
-      <VatDashboard />
       <div className="flex flex-col items-center justify-center text-center py-16 px-4">
         <span className="flex items-center justify-center h-[46px] w-[46px] rounded-[14px] bg-accent-tint mb-5">
           <FilePlus className="h-5 w-5 text-accent" />
@@ -286,7 +283,6 @@ export default function Dashboard() {
           </div>
         )}
       </div>
-      </>
     );
   }
 
@@ -424,8 +420,6 @@ export default function Dashboard() {
           </div>
         </div>
       </div>
-
-      <VatDashboard />
 
       {/* Main row */}
       <div className="grid grid-cols-1 lg:grid-cols-[1.35fr_1fr] gap-4 lg:gap-5">

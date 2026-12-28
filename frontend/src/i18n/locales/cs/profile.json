@@ -20,7 +20,7 @@
     "dicNotRequired": "DIČ není potřeba pro neplátce DPH",
     "vatPayer": "Jsem plátce DPH",
     "vatRegistration": "Nastavení DPH a identifikované osoby",
-    "vatManaged": "Stav plátce se řídí registrací v Podání DPH. Na fakturách se používá DIČ z těchto firemních údajů.",
+    "vatManaged": "Stav plátce se řídí registrací v sekci DPH. Na fakturách se používá DIČ z těchto firemních údajů.",
     "vatPayerHelp": "Pokud nejste plátce DPH, na fakturách se zobrazí \"Neplátce DPH\" místo DIČ",
     "address": "Adresa",
     "bankAccount": "Číslo účtu",

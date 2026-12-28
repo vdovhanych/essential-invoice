@@ -1,6 +1,7 @@
 {
   "title": "VAT filings",
   "intro": "Prepare XML for manual import into MOJE daně / EPO. A download is not a submission.",
+  "overview": "Overview",
   "review": "Period review",
   "documents": "Documents",
   "profile": "Taxpayer",
@@ -33,14 +34,14 @@
     "later": "Decide later",
     "nonpayer": "Purchase from a nonpayer without VAT",
     "nonpayerHint": "For a purchase from a Czech nonpayer, enter a 0% rate and zero VAT. No deduction will be claimed.",
-    "advanced": "Save and open in VAT filings",
+    "advanced": "Save and open in VAT",
     "advancedHint": "Save the expense and open its tax review, including registration claims or reverse charge.",
-    "hint": "Use these options for ordinary domestic purchases. Review other transactions in VAT filings.",
+    "hint": "Use these options for ordinary domestic purchases. Review other transactions in the VAT section.",
     "supplierVatId": "Supplier VAT ID",
     "estimate": "Estimated deduction",
     "fetchRate": "Get CNB rate for tax point",
     "rateError": "Rate unavailable. Enter a verified rate manually.",
-    "useWorkspace": "Choose Save and open in VAT filings to check the period and registration."
+    "useWorkspace": "Choose Save and open in VAT to check the period and registration."
   },
   "profileHint": "For Czech sole traders. Enter the effective registration date from the tax office decision. Use monthly periods in the registration year and normally the following year. New invoice defaults follow the tax point. Check recurring invoices too.",
   "companyVatMismatch": "The company VAT ID is missing or differs from the filing VAT ID. Saving this form leaves the ID on invoices unchanged.",

@@ -1,65 +1,24 @@
-import { MemoryRouter, Route, Routes } from 'react-router-dom';
 import { render, screen, fireEvent, waitFor } from '@testing-library/react';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import AccountantExport from './AccountantExport';
 import { api } from '../utils/api';
 import { toast } from 'sonner';
 
-const auth = vi.hoisted(() => ({ user: { vatPayer: false as boolean | undefined, vatFilingStatus: null as string | null } }));
-vi.mock('../context/AuthContext', () => ({ useAuth: () => auth }));
 vi.mock('../utils/api', () => ({ api: { download: vi.fn() } }));
 vi.mock('sonner', () => ({ toast: { success: vi.fn() } }));
 beforeEach(() => {
   vi.resetAllMocks();
-  auth.user = { vatPayer: false, vatFilingStatus: null };
   vi.useFakeTimers({ toFake: ['Date'] });
   vi.setSystemTime(new Date(2026, 8, 9, 12));
 });
 afterEach(() => vi.useRealTimers());
-const renderExport = () => render(<MemoryRouter><AccountantExport /></MemoryRouter>);
+const renderExport = () => render(<AccountantExport />);
 
-it('opens the dedicated VAT filing workspace from the main Exports page', () => {
-  auth.user.vatPayer = true;
-  render(<MemoryRouter initialEntries={['/exports']}><Routes>
-    <Route path="/exports" element={<AccountantExport />} />
-    <Route path="/vat-filings" element={<h1>Filing workspace</h1>} />
-  </Routes></MemoryRouter>);
-  const link = screen.getByRole('link', { name: 'Otevřít podání DPH' });
-  expect(link).toHaveAttribute('href', '/vat-filings');
-  fireEvent.click(link);
-  expect(screen.getByRole('heading', { name: 'Filing workspace' })).toBeVisible();
-  expect(api.download).not.toHaveBeenCalled();
-});
-
-it.each([
-  [true, null, true],
-  [false, 'identified', true],
-  [false, 'nonpayer', false],
-  [false, null, false],
-  [undefined, null, false],
-  [false, 'payer', true],
-] as const)('shows VAT filings for vatPayer=%s, filing status=%s: %s', (vatPayer, vatFilingStatus, visible) => {
-  auth.user = { vatPayer, vatFilingStatus };
+it('only offers the accountant package', () => {
   renderExport();
-  expect(screen.getByRole('heading', { name: 'Exporty', level: 1 })).toBeVisible();
-  const link = screen.queryByRole('link', { name: 'Otevřít podání DPH' });
-  if (visible) expect(link).toBeVisible();
-  else {
-    expect(link).not.toBeInTheDocument();
-    expect(screen.getByRole('link')).toHaveAttribute('href', '/vat-filings?section=profile');
-  }
+  expect(screen.getByRole('form', { name: 'Export pro účetní' })).toBeVisible();
   expect(screen.getByRole('button', { name: 'Stáhnout ZIP' })).toBeEnabled();
-});
-
-it('updates VAT filing visibility when the authenticated profile changes', () => {
-  const view = renderExport();
-  expect(screen.queryByRole('link', { name: 'Otevřít podání DPH' })).not.toBeInTheDocument();
-  auth.user.vatFilingStatus = 'identified';
-  view.rerender(<MemoryRouter><AccountantExport /></MemoryRouter>);
-  expect(screen.getByRole('link', { name: 'Otevřít podání DPH' })).toBeVisible();
-  auth.user.vatFilingStatus = 'nonpayer';
-  view.rerender(<MemoryRouter><AccountantExport /></MemoryRouter>);
-  expect(screen.queryByRole('link', { name: 'Otevřít podání DPH' })).not.toBeInTheDocument();
+  expect(screen.queryByRole('link')).not.toBeInTheDocument();
 });
 
 it('downloads the chosen accounting period and basis through the authenticated API', async () => {

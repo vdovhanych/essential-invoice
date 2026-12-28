@@ -10,7 +10,7 @@ let mockAIAvailable = true;
 
 vi.mock('../context/AuthContext', () => ({
   useAuth: () => ({
-    user: { id: '1', name: 'Test', email: 'test@test.com' },
+    user: { id: '1', name: 'Test', email: 'test@test.com', vatFilingStatus: 'identified' },
     logout: mockLogout,
   })
 }));
@@ -36,7 +36,7 @@ vi.mock('lucide-react', () => ({
   Users: () => <span data-testid="users-icon" />,
   Plus: () => <span data-testid="plus-icon" />,
   MoreHorizontal: () => <span data-testid="more-icon" />,
-  Download: () => <span data-testid="download-icon" />,
+  FileCheck2: () => <span data-testid="filecheck-icon" />,
   CreditCard: () => <span data-testid="creditcard-icon" />,
   Settings: () => <span data-testid="settings-icon" />,
   Receipt: () => <span data-testid="receipt-icon" />,
@@ -92,14 +92,15 @@ describe('MobileBottomNav', () => {
     expect(screen.queryByText('Kalkulačka')).not.toBeInTheDocument();
   });
 
-  it('keeps Exports in More and active for VAT filings', () => {
+  it('keeps VAT in More and active for an identified person', () => {
     renderNav({}, '/vat-filings');
     fireEvent.click(screen.getByText('Více'));
-    const link = screen.getByRole('link', { name: 'Exporty' });
-    expect(link).toHaveAttribute('href', '/exports');
+    expect(screen.queryByText('Exporty')).not.toBeInTheDocument();
+    const link = screen.getByRole('link', { name: 'DPH' });
+    expect(link).toHaveAttribute('href', '/vat-filings');
     expect(link).toHaveAttribute('aria-current', 'page');
     fireEvent.click(link);
-    expect(screen.queryByText('Exporty')).not.toBeInTheDocument();
+    expect(screen.queryByText('DPH')).not.toBeInTheDocument();
   });
 
   it('shows the calculator link in the More sheet when enabled', () => {

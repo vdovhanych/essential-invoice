@@ -3,8 +3,10 @@ import {
   prefillFilingProfile,
   availableFilingPeriods,
   initialFilingPeriod,
+  periodForDate,
 } from '../utils/vatFilingForm';
 import {
+  ChartColumn,
   FileCheck2,
   Files,
   History,
@@ -21,6 +23,8 @@ import { formatCurrency, formatDate, formatDateTime } from '../utils/format';
 import { SettingsGroup, SettingsRow } from '../components/SettingsList';
 import StickySaveBar from '../components/StickySaveBar';
 import ExpenseVatEditor from '../components/ExpenseVatEditor';
+import VatDashboard from '../components/VatDashboard';
+import { pragueDate, showVatNavigation } from '../utils/invoiceVat';
 import VatPeriodPicker from '../components/VatPeriodPicker';
 import type {
   FilingDocument,
@@ -77,7 +81,90 @@ function needsReview(d: FilingDocument) {
     (d.direction === 'received' && m.deduction === 'unknown');
 }
 
+function VatNavigation({ section, choose, busy = false, showOverview }: {
+  section: string;
+  choose: (value: string) => void;
+  busy?: boolean;
+  showOverview: boolean;
+}) {
+  const { t } = useTranslation('vat');
+  return (
+    <>
+      <div>
+        <h1 className="text-2xl font-semibold text-text">{t('common:nav.vat')}</h1>
+        {(section === 'review' || section === 'versions') && (
+          <p className="mt-2 text-sm text-text-muted">{t('intro')}</p>
+        )}
+      </div>
+      <nav
+        className="flex flex-wrap gap-1 rounded-2xl border border-border bg-surface p-1"
+        aria-label={t('title')}
+      >
+        {(
+          [
+            ['overview', ChartColumn],
+            ['review', ListChecks],
+            ['documents', Files],
+            ['profile', UserRound],
+            ['versions', History],
+          ] as const
+        ).filter(([s]) => s !== 'overview' || showOverview).map(([s, Icon]) => (
+          <button
+            key={s}
+            className={`btn flex min-h-11 flex-1 basis-[40%] items-center justify-center gap-2 px-2 sm:basis-0 focus-visible:outline-2 focus-visible:outline-accent ${
+              section === s
+                ? 'bg-accent-tint text-accent-link'
+                : 'text-text-secondary hover:bg-row-hover hover:text-text'
+            }`}
+            aria-current={section === s ? 'page' : undefined}
+            disabled={busy}
+            onClick={() => choose(s)}
+          >
+            <Icon
+              className="hidden size-4 shrink-0 lg:block"
+              aria-hidden="true"
+            />
+            <span className="leading-snug">{t(s)}</span>
+          </button>
+        ))}
+      </nav>
+    </>
+  );
+}
+
+// Opening the overview needs only the summary, not all documents and saved filings.
 export default function VatFilings() {
+  const { user } = useAuth();
+  const [params, setParams] = useSearchParams();
+  const section = params.get('section');
+  const frequency = user?.vatFilingFrequency;
+  const effectiveFrom = user?.vatFilingEffectiveFrom;
+  const periods = showVatNavigation(user) && frequency && effectiveFrom
+    ? availableFilingPeriods({ frequency, effectiveFrom }) : [];
+
+  if (!frequency || !periods.length || (section && section !== 'overview')) {
+    return <FilingWorkspace showOverview={periods.length > 0} />;
+  }
+
+  const requested = params.get('period') ?? '';
+  const current = periodForDate(pragueDate(), frequency);
+  const period = periods.includes(requested) ? requested : (periods.find(p => p >= current) ?? periods[periods.length - 1]);
+  return (
+    <div className="max-w-6xl mx-auto space-y-5 pb-24">
+      <VatNavigation section="overview" showOverview choose={next => {
+        if (next !== 'overview') setParams({ section: next, period });
+      }} />
+      <VatDashboard
+        key={user?.id}
+        period={period}
+        periods={periods}
+        onPeriodChange={next => setParams({ section: 'overview', period: next }, { replace: true })}
+      />
+    </div>
+  );
+}
+
+function FilingWorkspace({ showOverview }: { showOverview: boolean }) {
   const { refreshUser } = useAuth();
   const actionPending = useRef(false);
   const { t, i18n } = useTranslation('vat');
@@ -216,7 +303,7 @@ export default function VatFilings() {
   const choose = (value: string, id?: string) => {
     setError('');
     setSavedDetail(null);
-    setParams({ section: value, ...(id ? { document: id } : {}) });
+    setParams({ section: value, ...(period ? { period } : {}), ...(id ? { document: id } : {}) });
   };
   function updateProfile(name: keyof FilingProfile, value: string) {
     setProfile(previous => {
@@ -425,41 +512,7 @@ export default function VatFilings() {
   );
   return (
     <div className="max-w-6xl mx-auto space-y-5 pb-24">
-      <div>
-        <h1 className="text-2xl font-semibold text-text">{t('title')}</h1>
-        <p className="mt-2 text-sm text-text-muted">{t('intro')}</p>
-      </div>
-      <nav
-        className="grid grid-cols-2 gap-1 rounded-2xl border border-border bg-surface p-1 sm:grid-cols-4"
-        aria-label={t('title')}
-      >
-        {(
-          [
-            ['review', ListChecks],
-            ['documents', Files],
-            ['profile', UserRound],
-            ['versions', History],
-          ] as const
-        ).map(([s, Icon]) => (
-          <button
-            key={s}
-            className={`btn flex min-h-11 items-center justify-center gap-2 px-2 focus-visible:outline-2 focus-visible:outline-accent ${
-              section === s
-                ? 'bg-accent-tint text-accent-link'
-                : 'text-text-secondary hover:bg-row-hover hover:text-text'
-            }`}
-            aria-current={section === s ? 'page' : undefined}
-            disabled={busy}
-            onClick={() => choose(s)}
-          >
-            <Icon
-              className="hidden size-4 shrink-0 sm:block"
-              aria-hidden="true"
-            />
-            {t(s)}
-          </button>
-        ))}
-      </nav>
+      <VatNavigation section={section} busy={busy} choose={choose} showOverview={showOverview} />
       {error && (
         <div
           role="alert"
@@ -982,6 +1035,7 @@ export default function VatFilings() {
               disabled={busy}
               onChange={(next) => {
                 setPeriod(next);
+                setParams({ section: 'review', period: next }, { replace: true });
                 setReview(null);
                 setError('');
               }}
