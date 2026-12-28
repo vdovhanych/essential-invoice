@@ -171,7 +171,7 @@ it('creates a version from reviewed hash and downloads that version', async () =
       snapshotHash: 'reviewed',
       previousId: null,
     })
-    .mockResolvedValueOnce({ id: 'v1' });
+    .mockResolvedValueOnce({ ...draft, id: 'v1' });
   render(
     <MemoryRouter initialEntries={['/vat-filings?section=review']}>
       <VatFilings />
@@ -235,6 +235,24 @@ const draft = {
   id: 'draft-id', period: '2026-08', filing_type: 'DPHDP3', filing_mode: 'original',
   schema_version: '03.01.03', created_at: '2024-12-31T23:15:00Z', status: 'draft', submitted_on: null,
 };
+
+it('can retry a failed XML download from the committed draft without creating another version', async () => {
+  vi.mocked(api.post)
+    .mockResolvedValueOnce({ review, snapshotHash: 'checked', previousId: null })
+    .mockResolvedValueOnce(draft);
+  vi.mocked(api.download).mockRejectedValueOnce(new Error('offline')).mockResolvedValueOnce(undefined);
+  render(<MemoryRouter initialEntries={['/vat-filings?section=review']}><VatFilings /></MemoryRouter>);
+  fireEvent.click(await screen.findByRole('button', { name: 'Calculate and validate' }));
+  fireEvent.click(await screen.findByRole('button', { name: 'Save new version and download XML' }));
+  expect(await screen.findByText('Draft')).toBeVisible();
+  expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+  fireEvent.click(screen.getByRole('button', { name: 'Download XML' }));
+  await waitFor(() => expect(api.download).toHaveBeenCalledTimes(2));
+  expect(vi.mocked(api.download).mock.calls.map(([url]) => url)).toEqual([
+    '/vat-filings/versions/draft-id/xml', '/vat-filings/versions/draft-id/xml',
+  ]);
+  expect(api.post).toHaveBeenCalledTimes(2);
+});
 
 function openHistory(versions: object[] = [draft]) {
   HTMLDialogElement.prototype.showModal = function () { this.setAttribute('open', ''); };

@@ -176,8 +176,12 @@ describe('VAT filing history', () => {
 
 describe('user-scoped immutable VAT exports', () => {
   it('stores the exact validated XML and a consistent snapshot in one transaction', async () => {
+    const draft = {
+      id, created_at: '2026-09-08', status: 'draft', submitted_on: null, archived_at: null,
+      period: '2026-08', filing_type: 'DPHDP3', filing_mode: 'original', schema_version: '03.01.04',
+    };
     mocks.dbQuery.mockImplementation(async (sql: string) => ({
-      rows: sql.startsWith('INSERT') ? [{ id, created_at: '2026-09-08' }] : [],
+      rows: sql.startsWith('INSERT') ? [draft] : [],
     }));
     const r = await request(app)
       .post('/vat-filings/versions')
@@ -187,6 +191,7 @@ describe('user-scoped immutable VAT exports', () => {
         snapshotHash: fingerprint(snapshot),
       });
     expect(r.status).toBe(201);
+    expect(r.body).toEqual(draft);
     expect(mocks.dbQuery.mock.calls[0][0]).toBe(
       'BEGIN ISOLATION LEVEL REPEATABLE READ',
     );

@@ -218,7 +218,9 @@ SEED_TEST_DATABASE_URL=postgresql://USER:PASSWORD@127.0.0.1:PORT/essential_seed_
 It initializes the schema, verifies actual stored totals, XML/PDF/ZIP output, matching,
 user isolation and immutable filing history. It also checks that a failed VAT review
 rolls back expense creation and a deferred deduction matches the VAT overview and
-return for the selected period. A temporary failure constraint checks
+return for the selected period. The January 2027 first-return case calls the review,
+save, list and XML download endpoints against PostgreSQL and checks that one draft
+is created with HTTP 201. A temporary failure constraint checks
 rollback across scenarios and a successful retry; it is removed in `finally`, and only
 the test's synthetic users are deleted. Never use application data. Without the URL,
 this integration test is skipped; the safeguard/date unit tests still run normally.

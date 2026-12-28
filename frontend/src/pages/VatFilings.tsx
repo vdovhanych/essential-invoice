@@ -326,6 +326,25 @@ function FilingWorkspace({ showOverview }: { showOverview: boolean }) {
     setSavedDetail(null);
     setParams({ section: value, ...(period ? { period } : {}), ...(id ? { document: id } : {}) });
   };
+  async function saveDraft({ review, snapshotHash }: ReviewData) {
+    const saved: VatVersion = await api.post(`${endpoint}/versions`, {
+      period: review.period,
+      type: review.type,
+      mode: review.mode,
+      snapshotHash,
+    });
+    // The draft is committed. A failed download should only retry its XML.
+    setVersions(current => [saved, ...current]);
+    setReview(null);
+    try {
+      await api.download(`${endpoint}/versions/${saved.id}/xml`, `${review.type}-${review.period}.xml`);
+      toast.success(t('exportSaved'));
+    } catch {
+      choose('versions');
+      toast.error(t('draftDownloadFailed'));
+    }
+  }
+
   function updateProfile(name: keyof FilingProfile, value: string) {
     setProfile(previous => {
       const updated = { ...previous, [name]: value };
@@ -1180,22 +1199,7 @@ function FilingWorkspace({ showOverview }: { showOverview: boolean }) {
                   !review.review.applicable ||
                   review.review.issues.some((i) => i.severity === 'blocker')
                 }
-                onClick={() =>
-                  void action(async () => {
-                    const saved = await api.post(`${endpoint}/versions`, {
-                      period: review.review.period,
-                      type: review.review.type,
-                      mode: review.review.mode,
-                      snapshotHash: review.snapshotHash,
-                    });
-                    await api.download(
-                      `${endpoint}/versions/${saved.id}/xml`,
-                      `${review.review.type}-${review.review.period}.xml`,
-                    );
-                    await load();
-                    toast.success(t('exportSaved'));
-                  })
-                }
+                onClick={() => void action(() => saveDraft(review))}
               >
                 {t('generate')}
               </button>

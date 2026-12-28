@@ -202,6 +202,27 @@ describe.skipIf(!urlString)('development scenarios on PostgreSQL', () => {
     expect(history[0].calculation.rows[65].tax).toBe(149100);
     expect(history[1].xml).toContain('pomer="A"');
     expect(history[1].xml).not.toContain('zdobd_od');
+
+    // Exercise the HTTP response after PostgreSQL commits the first January return.
+    const { vatFilingRouter } = await import('../routes/vatFilings');
+    const app = express();
+    app.use(express.json());
+    app.use((req, _res, next) => { Object.assign(req, { userId: account.userId }); next(); });
+    app.use('/vat-filings', vatFilingRouter);
+    const params = { period: '2027-01', type: 'DPHDP3', mode: 'original' };
+    const preview = await request(app).post('/vat-filings/review').send(params).expect(200);
+    expect(preview.body.review.partialPeriod).toEqual({ from: '2027-01-15', to: '2027-01-31' });
+    const saved = await request(app).post('/vat-filings/versions')
+      .send({ ...params, snapshotHash: preview.body.snapshotHash }).expect(201);
+    expect(saved.body).toMatchObject({
+      id: expect.any(String), period: '2027-01', filing_type: 'DPHDP3', filing_mode: 'original',
+      status: 'draft', submitted_on: null, archived_at: null, schema_version: expect.any(String),
+    });
+    const list = await request(app).get('/vat-filings/versions').expect(200);
+    expect(list.body).toHaveLength(history.length + 1);
+    expect(list.body).toContainEqual(expect.objectContaining(saved.body));
+    const download = await request(app).get('/vat-filings/versions/' + saved.body.id + '/xml').expect(200);
+    expect(download.text).toContain('zdobd_od="15.01.2027"');
   });
 
   it('shows 2026 non-payer revenue and a taxable January sale alongside either car deduction', async () => {
