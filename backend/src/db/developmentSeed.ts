@@ -9,9 +9,18 @@ import { fingerprint, loadFilingSnapshot } from '../services/vatFilingData';
 import { generateFilingXml, validateFilingXml } from '../services/vatFilingXml';
 import { filingTypes, type FilingMetadata, type FilingProfile, type TaxBucket } from '../services/vatFilingTypes';
 
-export const seedScenarios = ['core', 'vat', 'identified', 'registration'] as const;
+const januaryCars = ['car_after', 'car_before'] as const;
+export const seedScenarios = ['core', 'vat', 'identified', 'registration', ...januaryCars] as const;
 export type SeedScenario = typeof seedScenarios[number];
 export interface SeedOptions { email: string; password: string; date: string; scenarios: SeedScenario[] }
+
+export function selectSeedScenarios(value: string): SeedScenario[] {
+  if (value === 'all') return [...seedScenarios];
+  if (value === 'january') return [...januaryCars];
+  const scenario = seedScenarios.find(s => s === value);
+  if (!scenario) throw new Error(`Choose ${seedScenarios.join(', ')}, january, or all`);
+  return [scenario];
+}
 
 // Seeding is deliberately opt-in and local only, even with production credentials in .env.
 export function assertLocalSeedEnvironment(env: NodeJS.ProcessEnv) {
@@ -63,6 +72,13 @@ const item = (description: string, unitPrice: number, quantity = 1, vatRate = 0,
 const TAX_DATE = '2026-08-10';
 const TAX_PERIOD = '2026-08';
 const REGISTRATION_DATE = '2027-01-15';
+const CAR_DELIVERY = '2027-01-20';
+// Keep the car purchase identical on both accounts. Only the effective date changes.
+const registrationDates = {
+  registration: REGISTRATION_DATE,
+  car_after: REGISTRATION_DATE,
+  car_before: '2027-01-25',
+};
 const EUR_RATE = 25.125; // Fixed synthetic recorded rate; never fetched from CNB.
 
 function coreInvoices(today: string): Invoice[] {
@@ -82,6 +98,7 @@ function coreInvoices(today: string): Invoice[] {
 }
 
 function taxInvoices(scenario: SeedScenario): Invoice[] {
+  if (scenario === 'car_before' || scenario === 'car_after') return [];
   if (scenario === 'registration') {
     const previousDay = shiftSeedDate(REGISTRATION_DATE, -1);
     return [
@@ -125,11 +142,14 @@ type Expense = {
   claim?: Pick<FilingMetadata, 'deduction' | 'businessPercent' | 'registrationClaim' | 'registrationDate' | 'assetKind' | 'assetUseDate'>;
 };
 
-function registrationExpenses(): Expense[] {
-  const purchase = (number: string, key: string, issue: string, base: number, claim: Expense['claim']): Expense => ({
+function purchase(number: string, key: string, issue: string, base: number, claim: Expense['claim']): Expense {
+  return {
     number, key, issue, currency: 'CZK', paid: true, classification: 'domestic',
     buckets: [{ rate: 21, base, tax: roundMoney(base * 0.21) }], claim,
-  });
+  };
+}
+
+function registrationExpenses(): Expense[] {
   return [
     purchase('N-AUTO', 'registration-car', '2026-12-15', 1000000, {
       deduction: 'full', assetKind: 'car', assetUseDate: '2026-12-18',
@@ -142,11 +162,37 @@ function registrationExpenses(): Expense[] {
   ];
 }
 
+function scenarioExpenses(scenario: SeedScenario): Expense[] {
+  if (scenario === 'car_before' || scenario === 'car_after') {
+    const registrationDate = registrationDates[scenario];
+    return [
+      purchase('N-AUTO', 'january-car', CAR_DELIVERY, 1000000, {
+        deduction: 'full', assetKind: 'car', assetUseDate: CAR_DELIVERY,
+        ...(CAR_DELIVERY < registrationDate && { registrationClaim: 'property', registrationDate }),
+      }),
+    ];
+  }
+  if (scenario === 'registration') return registrationExpenses();
+  if (scenario === 'core')
+    return [
+      { key: 'hosting-paid', currency: 'CZK', paid: true, buckets: [{ rate: 0, base: 2500, tax: 0 }], classification: 'nonpayer_domestic' },
+      { key: 'eur-unpaid', currency: 'EUR', paid: false, buckets: [{ rate: 0, base: 19.99, tax: 0 }], classification: 'nonpayer_domestic' },
+    ];
+  if (scenario === 'vat')
+    return [
+      { key: 'mixed-supplier-rounding', currency: 'CZK', paid: true, buckets: [{ rate: 21, base: 100, tax: 21.01 }, { rate: 12, base: 100, tax: 12 }], classification: 'domestic', claim: { deduction: 'full' } },
+      { key: 'supplier-no-deduction', currency: 'CZK', paid: true, buckets: [{ rate: 21, base: 10000, tax: 2100 }], classification: 'domestic' },
+    ];
+  return [
+    { key: 'eu-service-received', currency: 'EUR', paid: true, buckets: [{ rate: 21, base: 100, tax: 0 }], classification: 'eu_service' },
+  ];
+}
+
 const profile = (scenario: Exclude<SeedScenario, 'core'>): FilingProfile => ({
   status: scenario === 'identified' ? 'identified' : 'payer', personType: 'individual', frequency: 'monthly',
   vatId: 'CZ9001010007', firstName: 'Test', lastName: 'Novák', street: 'Testovací', houseNumber: '1',
   city: 'Praha', postcode: '11000', taxOffice: '451', taxOfficeBranch: '2001', activityCode: '621000',
-  email: 'vat-test@example.com', effectiveFrom: scenario === 'registration' ? REGISTRATION_DATE : '2026-01-01',
+  email: 'vat-test@example.com', effectiveFrom: scenario === 'vat' || scenario === 'identified' ? '2026-01-01' : registrationDates[scenario],
 });
 
 async function insert(db: PoolClient, table: string, values: Record<string, unknown>): Promise<string> {
@@ -160,7 +206,8 @@ async function createScenario(db: PoolClient, scenario: SeedScenario, options: S
   const email = seedEmail(options.email, scenario);
   const taxpayer = scenario === 'core' ? null : profile(scenario);
   const payer = taxpayer?.status === 'payer';
-  const period = scenario === 'registration' ? REGISTRATION_DATE.slice(0, 7) : TAX_PERIOD;
+  const period = scenario === 'core' || scenario === 'vat' || scenario === 'identified'
+    ? TAX_PERIOD : registrationDates[scenario].slice(0, 7);
   const userId = await insert(db, 'users', {
     email, password_hash: passwordHash, name: `Test ${scenario}`, company_name: `Syntetický vývojář (${scenario})`,
     company_ico: '00000019', company_dic: taxpayer?.vatId ?? null,
@@ -219,15 +266,7 @@ async function createScenario(db: PoolClient, scenario: SeedScenario, options: S
     });
   }
   const defaultExpenseDate = scenario === 'core' ? shiftSeedDate(options.date, -5) : TAX_DATE;
-  const expenses: Expense[] = scenario === 'registration' ? registrationExpenses() : scenario === 'core' ? [
-    { key: 'hosting-paid', currency: 'CZK', paid: true, buckets: [{ rate: 0, base: 2500, tax: 0 }], classification: 'nonpayer_domestic' as const },
-    { key: 'eur-unpaid', currency: 'EUR', paid: false, buckets: [{ rate: 0, base: 19.99, tax: 0 }], classification: 'nonpayer_domestic' as const },
-  ] : scenario === 'vat' ? [
-    { key: 'mixed-supplier-rounding', currency: 'CZK', paid: true, buckets: [{ rate: 21, base: 100, tax: 21.01 }, { rate: 12, base: 100, tax: 12 }], classification: 'domestic', claim: { deduction: 'full' } },
-    { key: 'supplier-no-deduction', currency: 'CZK', paid: true, buckets: [{ rate: 21, base: 10000, tax: 2100 }], classification: 'domestic' as const },
-  ] : [
-    { key: 'eu-service-received', currency: 'EUR', paid: true, buckets: [{ rate: 21, base: 100, tax: 0 }], classification: 'eu_service' as const },
-  ];
+  const expenses = scenarioExpenses(scenario);
   for (const [index, expense] of expenses.entries()) {
     const expenseDate = expense.issue ?? defaultExpenseDate;
     const amount = roundMoney(expense.buckets.reduce((s, b) => s + b.base, 0));
