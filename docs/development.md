@@ -169,7 +169,7 @@ Sign in using `password123` unless you set `SEED_PASSWORD`. Both accounts share 
 - The only expense is `N-AUTO` (CZK 1,000,000 plus CZK 210,000 VAT). Delivery, tax point and first use are 20 January 2027. The invoice arrives on 21 January. The example assumes a direct purchase from a Czech VAT payer, no advance payments and exclusive use for taxable business supplies.
 - On 27 January 2027 both accounts issue `FV20270101` for CZK 100,000 plus 21% VAT (CZK 21,000). The dashboard shows CZK 121,000 received on 29 January. The sale appears on row 1 and in control statement section A4.
 
-In [VAT filings](http://localhost:5173/vat-filings?section=review), select **2027-01**, **VAT return**, **Original**, then **Calculate and validate**. Compare the return and control statement with **Saved versions**. The [Financial Administration calendar](https://financnisprava.gov.cz/cs/danovy-kalendar.aspx?month=0&year=2027) lists 25 February 2027 as the January filing deadline. Never submit the synthetic XML.
+In [VAT filings](http://localhost:5173/vat-filings?section=review), select **January 2027**, **VAT return**, **Original**, then **Calculate and validate**. Compare the return and control statement with **Saved versions**. The [Financial Administration calendar](https://financnisprava.gov.cz/cs/danovy-kalendar.aspx?month=0&year=2027) lists 25 February 2027 as the January filing deadline. Never submit the synthetic XML.
 
 | Login | First return period | Deduction | Control statement |
 | --- | --- | --- | --- |
@@ -186,7 +186,7 @@ With the [local development setup](#local-development-setup) running and its dis
 (cd backend && SEED_CONFIRM_LOCAL=1 bun run seed --scenario registration)
 ```
 
-Sign in as `registration_test@example.invalid` with `password123` unless you set `SEED_PASSWORD`. Open [VAT filings](http://localhost:5173/vat-filings?section=review). Select **2027-01**, **VAT return** and **Original**, then calculate and validate. Expect a partial return for **15–31 January**, warnings including an unreviewed purchase, and no blockers. The January return and control statement in **Saved versions** preserve the initial values for comparison.
+Sign in as `registration_test@example.invalid` with `password123` unless you set `SEED_PASSWORD`. Open [VAT filings](http://localhost:5173/vat-filings?section=review). Select **January 2027**, **VAT return** and **Original**, then calculate and validate. Expect a partial return for **15–31 January**, warnings including an unreviewed purchase, and no blockers. The January return and control statement in **Saved versions** preserve the initial values for comparison.
 
 | Check | Expected initial result in CZK |
 | --- | --- |

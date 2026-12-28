@@ -64,17 +64,29 @@ export const filingPeriods = (frequency: string = 'monthly') =>
         ),
   );
 
+export function periodDates(period: string) {
+  const [year, part] = period.split('-');
+  const quarter = part.startsWith('Q');
+  const month = quarter ? (Number(part.slice(1)) - 1) * 3 : Number(part) - 1;
+  return {
+    from: new Date(Number(year), month, 1),
+    to: new Date(Number(year), month + (quarter ? 3 : 1), 0),
+  };
+}
+
+export function availableFilingPeriods(profile?: FilingProfile | null) {
+  const periods = filingPeriods(profile?.frequency);
+  if (!profile?.effectiveFrom) return periods;
+  const start = new Date(`${profile.effectiveFrom}T00:00:00`);
+  // Keep the month or quarter containing the registration day.
+  return periods.filter((period) => periodDates(period).to >= start);
+}
+
 export function initialFilingPeriod(
   profile?: FilingProfile | null,
   now = new Date(),
 ) {
   const period = defaultFilingPeriod(profile?.frequency, now);
-  const registration = profile?.effectiveFrom?.slice(0, 7);
-  return profile?.status === 'payer' &&
-    profile.frequency === 'monthly' &&
-    registration &&
-    registration > period &&
-    filingPeriods().includes(registration)
-    ? registration
-    : period;
+  const available = availableFilingPeriods(profile);
+  return available.includes(period) ? period : (available[0] ?? '');
 }

@@ -1,10 +1,17 @@
 import {
   blankFilingProfile as blankProfile,
   prefillFilingProfile,
-  defaultFilingPeriod,
+  availableFilingPeriods,
   initialFilingPeriod,
   filingPeriods,
 } from '../utils/vatFilingForm';
+import {
+  FileCheck2,
+  Files,
+  History,
+  ListChecks,
+  UserRound,
+} from 'lucide-react';
 import { useAuth } from '../context/AuthContext';
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
@@ -15,6 +22,7 @@ import { formatCurrency, formatDate, formatDateTime } from '../utils/format';
 import { SettingsGroup, SettingsRow } from '../components/SettingsList';
 import StickySaveBar from '../components/StickySaveBar';
 import ExpenseVatEditor from '../components/ExpenseVatEditor';
+import VatPeriodPicker from '../components/VatPeriodPicker';
 import type {
   FilingDocument,
   FilingMetadata,
@@ -66,7 +74,6 @@ type Lists = {
 };
 export default function VatFilings() {
   const { refreshUser } = useAuth();
-  const periodInitialized = useRef(false);
   const actionPending = useRef(false);
   const { t, i18n } = useTranslation('vat');
   const [params, setParams] = useSearchParams();
@@ -84,7 +91,7 @@ export default function VatFilings() {
   });
   const [profile, setProfile] = useState<FilingProfile>(blankProfile);
   const [versions, setVersions] = useState<Version[]>([]);
-  const [period, setPeriod] = useState(() => defaultFilingPeriod());
+  const [period, setPeriod] = useState('');
   const [type, setType] = useState<FilingType>('DPHDP3');
   const [mode, setMode] = useState('original');
   const [review, setReview] = useState<ReviewData | null>(null);
@@ -147,10 +154,12 @@ export default function VatFilings() {
     setProfile(prefillFilingProfile(data.profile, data.profileDefaults));
     setVersions(history);
     setLists(codes);
-    if (!periodInitialized.current) {
-      setPeriod(initialFilingPeriod(data.profile));
-      periodInitialized.current = true;
-    }
+    setPeriod((current) =>
+      availableFilingPeriods(data.profile).includes(current)
+        ? current
+        : initialFilingPeriod(data.profile),
+    );
+    setReview(null);
   }
   useEffect(() => {
     void load().catch(reportError);
@@ -404,17 +413,32 @@ export default function VatFilings() {
         <p className="mt-2 text-sm text-text-muted">{t('intro')}</p>
       </div>
       <nav
-        className="grid grid-cols-2 sm:grid-cols-4 gap-2"
+        className="grid grid-cols-2 gap-1 rounded-2xl border border-border bg-surface p-1 sm:grid-cols-4"
         aria-label={t('title')}
       >
-        {['review', 'documents', 'profile', 'versions'].map((s) => (
+        {(
+          [
+            ['review', ListChecks],
+            ['documents', Files],
+            ['profile', UserRound],
+            ['versions', History],
+          ] as const
+        ).map(([s, Icon]) => (
           <button
             key={s}
-            className={`btn ${section === s ? 'btn-primary' : 'btn-secondary'}`}
+            className={`btn flex min-h-11 items-center justify-center gap-2 px-2 focus-visible:outline-2 focus-visible:outline-accent ${
+              section === s
+                ? 'bg-accent-tint text-accent-link'
+                : 'text-text-secondary hover:bg-row-hover hover:text-text'
+            }`}
             aria-current={section === s ? 'page' : undefined}
             disabled={busy}
             onClick={() => choose(s)}
           >
+            <Icon
+              className="hidden size-4 shrink-0 sm:block"
+              aria-hidden="true"
+            />
             {t(s)}
           </button>
         ))}
@@ -450,7 +474,6 @@ export default function VatFilings() {
                 profile.effectiveFrom !== workspace.profile?.effectiveFrom
               )
                 setPeriod(initialFilingPeriod(profile));
-              setReview(null);
               toast.success(t('saved'));
             });
           }}
@@ -639,7 +662,6 @@ export default function VatFilings() {
                 },
               );
               await load();
-              setReview(null);
               toast.success(t('saved'));
             });
           }}
@@ -913,24 +935,32 @@ export default function VatFilings() {
       )}
       {workspace && section === 'review' && (
         <section className="card space-y-5">
-          <div className="grid sm:grid-cols-3 gap-4">
-            <label className="label">
-              {t('period')}
-              <select
-                className="input mt-1 min-w-0"
+          {period ? (
+            <VatPeriodPicker
+              profile={workspace.profile}
+              period={period}
+              type={type}
+              disabled={busy}
+              onChange={(next) => {
+                setPeriod(next);
+                setReview(null);
+                setError('');
+              }}
+            />
+          ) : (
+            <div className="rounded-xl bg-surface-sunken p-4 text-sm">
+              <p>{t('noPeriods')}</p>
+              <button
+                className="mt-2 text-accent-link underline"
                 disabled={busy}
-                value={period}
-                onChange={(e) => {
-                  setPeriod(e.target.value);
-                  setReview(null);
-                }}
+                onClick={() => choose('profile')}
               >
-                {filingPeriods(workspace.profile?.frequency).map((p) => (
-                  <option key={p}>{p}</option>
-                ))}
-              </select>
-            </label>
-            <label className="label">
+                {t('editTaxpayer')}
+              </button>
+            </div>
+          )}
+          <div className="grid items-end gap-4 border-t border-border pt-5 sm:grid-cols-2 lg:grid-cols-[1fr_1fr_auto]">
+            <label className="label mb-0 min-w-0">
               {t('filingType')}
               <select
                 className="input mt-1 min-w-0"
@@ -949,7 +979,7 @@ export default function VatFilings() {
                 ))}
               </select>
             </label>
-            <label className="label">
+            <label className="label mb-0 min-w-0">
               {t('filingMode')}
               <select
                 className="input mt-1 min-w-0"
@@ -966,25 +996,30 @@ export default function VatFilings() {
                 </option>
               </select>
             </label>
+            <button
+              className="btn btn-primary flex min-h-[42px] items-center justify-center gap-2 sm:col-span-2 lg:col-span-1"
+              disabled={busy || !period}
+              onClick={() =>
+                void action(async () => {
+                  setReview(null);
+                  setReview(
+                    await api.post(`${endpoint}/review`, {
+                      period,
+                      type,
+                      mode,
+                    }),
+                  );
+                })
+              }
+            >
+              <FileCheck2 className="size-4" aria-hidden="true" />
+              {t(busy ? 'loading' : 'calculate')}
+            </button>
           </div>
-          <details className="text-sm text-text-muted">
+          <details className="text-sm text-text-secondary">
             <summary className="cursor-pointer">{t('supportedScope')}</summary>
             <p className="mt-2">{t('scope')}</p>
           </details>
-          <button
-            className="btn btn-primary"
-            disabled={busy}
-            onClick={() =>
-              void action(async () => {
-                setReview(null);
-                setReview(
-                  await api.post(`${endpoint}/review`, { period, type, mode }),
-                );
-              })
-            }
-          >
-            {t(busy ? 'loading' : 'calculate')}
-          </button>
           {review && (
             <>
               {review.applicability && (
@@ -1034,7 +1069,6 @@ export default function VatFilings() {
                       `${review.review.type}-${review.review.period}.xml`,
                     );
                     await load();
-                    setReview(null);
                     toast.success(t('exportSaved'));
                   })
                 }

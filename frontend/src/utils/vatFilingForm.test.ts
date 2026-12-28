@@ -1,5 +1,6 @@
 import { expect, it } from 'vitest';
 import {
+  availableFilingPeriods,
   blankFilingProfile,
   defaultFilingPeriod,
   filingPeriods,
@@ -49,4 +50,26 @@ it('includes both filing years and selects the first month of a new registration
   };
   expect(initialFilingPeriod(profile, new Date(2027, 0, 15))).toBe('2027-01');
   expect(initialFilingPeriod(profile, new Date(2027, 2, 1))).toBe('2027-02');
+});
+
+it('keeps the first active period even on its last day, including quarter boundaries', () => {
+  const profile = {
+    ...blankFilingProfile,
+    status: 'identified' as const,
+    effectiveFrom: '2026-09-30',
+  };
+  expect(availableFilingPeriods(profile)[0]).toBe('2026-09');
+  expect(initialFilingPeriod(profile, new Date(2026, 8, 30))).toBe('2026-09');
+  const quarterly = {
+    ...profile,
+    status: 'payer' as const,
+    frequency: 'quarterly' as const,
+  };
+  expect(availableFilingPeriods(quarterly)[0]).toBe('2026-Q3');
+  expect(
+    availableFilingPeriods({ ...quarterly, effectiveFrom: '2026-10-01' })[0],
+  ).toBe('2026-Q4');
+  expect(
+    availableFilingPeriods({ ...profile, effectiveFrom: '2027-12-31' }),
+  ).toEqual(['2027-12']);
 });

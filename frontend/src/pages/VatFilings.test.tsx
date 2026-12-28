@@ -33,6 +33,100 @@ beforeEach(async () => {
         : [],
   );
 });
+
+async function selectPeriod(label: string, year: string) {
+  fireEvent.click(await screen.findByRole('button', { name: year }));
+  fireEvent.click(screen.getByRole('radio', { name: `${label} ${year}` }));
+}
+
+function renderReview(effectiveFrom: string, frequency = 'monthly') {
+  vi.mocked(api.get).mockResolvedValueOnce({
+    profile: { status: 'payer', frequency, effectiveFrom },
+    vatPayer: true,
+    documents: [],
+  });
+  render(
+    <MemoryRouter initialEntries={['/vat-filings?section=review']}>
+      <VatFilings />
+    </MemoryRouter>,
+  );
+}
+
+it('shows only the registered year and previews partial dates only on the return', async () => {
+  await i18n.changeLanguage('cs');
+  renderReview('2027-01-15');
+  const january = await screen.findByRole('radio', { name: 'Leden 2027' });
+  expect(
+    screen.queryByRole('button', { name: '2026' }),
+  ).not.toBeInTheDocument();
+  fireEvent.click(january);
+  expect(january).toBeChecked();
+  expect(screen.getByText('První přiznání')).toBeInTheDocument();
+  expect(screen.getByText('15. 1. 2027 – 31. 1. 2027')).toBeInTheDocument();
+  for (const type of ['DPHKH1', 'DPHSHV']) {
+    fireEvent.change(screen.getByLabelText('Formulář'), {
+      target: { value: type },
+    });
+    expect(screen.getByText('1. 1. 2027 – 31. 1. 2027')).toBeInTheDocument();
+    expect(screen.queryByText('První přiznání')).not.toBeInTheDocument();
+  }
+  fireEvent.change(screen.getByLabelText('Formulář'), {
+    target: { value: 'DPHDP3' },
+  });
+  fireEvent.click(screen.getByRole('radio', { name: 'Únor 2027' }));
+  expect(screen.getByText('1. 2. 2027 – 28. 2. 2027')).toBeInTheDocument();
+  expect(screen.queryByText('První přiznání')).not.toBeInTheDocument();
+});
+
+it('keeps the selected month across years and falls back to the registration month', async () => {
+  renderReview('2026-07-14');
+  await selectPeriod('March', '2027');
+  fireEvent.click(screen.getByRole('button', { name: '2026' }));
+  expect(screen.getByRole('radio', { name: 'March 2026' })).toBeDisabled();
+  expect(screen.getByRole('radio', { name: 'July 2026' })).toBeChecked();
+  expect(screen.getByText('7/14/2026 – 7/31/2026')).toBeInTheDocument();
+  fireEvent.click(screen.getByRole('button', { name: '2027' }));
+  expect(screen.getByRole('radio', { name: 'July 2027' })).toBeChecked();
+});
+
+it('submits the selected calendar quarter and clears the result on a year change', async () => {
+  vi.mocked(api.post).mockResolvedValue({
+    review: { ...review, period: '2027-Q2' },
+  });
+  renderReview('2025-01-01', 'quarterly');
+  await selectPeriod('Q2', '2027');
+  expect(screen.getAllByRole('radio')).toHaveLength(4);
+  expect(screen.getByText('4/1/2027 – 6/30/2027')).toBeInTheDocument();
+  fireEvent.click(
+    screen.getByRole('button', { name: 'Calculate and validate' }),
+  );
+  const save = await screen.findByRole('button', {
+    name: 'Save new version and download XML',
+  });
+  expect(api.post).toHaveBeenCalledWith('/vat-filings/review', {
+    period: '2027-Q2',
+    type: 'DPHDP3',
+    mode: 'original',
+  });
+  fireEvent.click(screen.getByRole('button', { name: '2026' }));
+  expect(save).not.toBeInTheDocument();
+  expect(screen.getByRole('radio', { name: 'Q2 2026' })).toBeChecked();
+});
+
+it('offers a profile correction instead of calculating before a future registration', async () => {
+  renderReview('2028-01-01');
+  const edit = await screen.findByRole('button', {
+    name: 'Edit taxpayer details',
+  });
+  expect(
+    screen.getByRole('button', { name: 'Calculate and validate' }),
+  ).toBeDisabled();
+  expect(screen.queryByRole('radio')).not.toBeInTheDocument();
+  fireEvent.click(edit);
+  expect(await screen.findByLabelText('First name')).toBeInTheDocument();
+  expect(api.post).not.toHaveBeenCalled();
+});
+
 it('blocks downloads until the review passes and invalidates review when the period changes', async () => {
   vi.mocked(api.post).mockResolvedValue({
     review: {
@@ -47,6 +141,7 @@ it('blocks downloads until the review passes and invalidates review when the per
       <VatFilings />
     </MemoryRouter>,
   );
+  await selectPeriod('August', '2026');
   fireEvent.click(
     await screen.findByRole('button', { name: 'Calculate and validate' }),
   );
@@ -55,9 +150,7 @@ it('blocks downloads until the review passes and invalidates review when the per
       name: 'Save new version and download XML',
     }),
   ).toBeDisabled();
-  fireEvent.change(screen.getByLabelText('Period'), {
-    target: { value: '2026-09' },
-  });
+  fireEvent.click(screen.getByRole('radio', { name: 'September 2026' }));
   expect(
     screen.queryByRole('button', { name: 'Save new version and download XML' }),
   ).not.toBeInTheDocument();
@@ -76,9 +169,7 @@ it('creates a version from reviewed hash and downloads that version', async () =
     </MemoryRouter>,
   );
   // Download metadata must come from the reviewed snapshot, not the current form.
-  fireEvent.change(await screen.findByLabelText('Period'), {
-    target: { value: '2026-09' },
-  });
+  await selectPeriod('September', '2026');
   fireEvent.click(
     await screen.findByRole('button', { name: 'Calculate and validate' }),
   );
@@ -507,10 +598,10 @@ it('shows the reviewed first return dates and distinguishes the deduction from t
       <VatFilings />
     </MemoryRouter>,
   );
-  fireEvent.change(await screen.findByLabelText('Period'), {
-    target: { value: '2027-01' },
-  });
-  fireEvent.click(screen.getByRole('button', { name: 'Calculate and validate' }));
+  await selectPeriod('January', '2027');
+  fireEvent.click(
+    screen.getByRole('button', { name: 'Calculate and validate' }),
+  );
   expect(
     await screen.findByText('Partial return from 1/15/2027 to 1/31/2027'),
   ).toBeInTheDocument();
