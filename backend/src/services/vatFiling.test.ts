@@ -64,7 +64,7 @@ describe('VAT filing calculations', () => {
     expect(r.rows[41].tax).toBe(12);
     expect(r.statement[0].attributes.dan1).toBe(21.01);
   });
-  it('blocks partial deductions, stale reviews, advances and unknown classifications', () => {
+  it('blocks partial deductions without a ratio, stale reviews, advances and unknown classifications', () => {
     for (const [key, value, code] of [
       ['deduction', 'partial', 'deduction_decision'],
       ['reviewedFingerprint', 'old', 'review_document'],
@@ -295,6 +295,7 @@ describe('filing scope and period regressions', () => {
   it('uses quarterly periods for individual payers and their service-only SH', () => {
     const s = snapshot([doc()]);
     s.profile!.frequency = 'quarterly';
+    s.profile!.effectiveFrom = '2024-01-01';
     const r = reviewFiling(s, '2026-Q3', 'DPHKH1');
     expect(r.rows[1].base).toBe(10000);
     expect(r.issues.filter((i) => i.severity === 'blocker')).toEqual([]);
@@ -466,6 +467,7 @@ describe('overdue deduction payment timing', () => {
     const s = snapshot([d]);
     if (period.includes('Q')) {
       s.profile!.frequency = 'quarterly';
+      s.profile!.effectiveFrom = '2024-01-01';
       d.metadata!.claimPeriod = '2026-Q1';
     }
     const r = reviewFiling(s, period, 'DPHDP3');

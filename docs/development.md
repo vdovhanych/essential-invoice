@@ -104,7 +104,7 @@ SEED_CONFIRM_LOCAL=1 bun run seed another@example.invalid --scenario core --date
 
 Default credentials are `test@example.invalid` / `password123`. Emails use the same
 normalization as login (case folding and provider alias rules); scenario accounts use
-stable `vat_` / `identified_` prefixes. The CLI prints the exact login addresses. The optional second
+the scenario prefixes listed below. The CLI prints the exact login addresses. The optional second
 positional argument still sets a password; prefer `SEED_PASSWORD` to avoid putting a
 custom password in command history or Bun's command echo. The seeder itself does not
 print passwords or database error row details. The fixtures use synthetic identities, reserved contact addresses and an
@@ -115,7 +115,11 @@ example bank account; do not send their invoices or submit their filings.
 | `core` (default) | supplied email | Nonpayer; paid CZK/EUR, last-year revenue, future/due-today sent, overdue, draft and cancelled invoices; fractional quantities and half-cent rounding; two matchable CZK/EUR payments plus an unrelated payment; clear supplier-linked paid/unpaid CZK/EUR expenses; PNG receipt; inactive recurring template |
 | `vat` | `vat_` supplied email | Monthly payer, August 2026: mixed 21/12% domestic sales; KH exactly/above CZK 10,000 and consumer cases; grouped haléř VAT; construction reverse charge code 4; EU B2B EUR service; mixed supplier-recorded tax with full deduction and a no-deduction expense |
 | `identified` | `identified_` supplied email | August 2026 EU services supplied/received, self-assessed liability with no deduction; domestic nonpayer activity; no KH |
-| `all` | all three accounts | Entire set is created atomically, including five locally validated saved filing versions |
+| `registration` | `registration_` supplied email | First monthly return for 15–31 January 2027, sales on both sides of registration, a December car, pending stock and full and proportional deductions |
+| `car_after` | `car_after_` supplied email | Registration on 15 January 2027, car delivered on 20 January, ordinary deduction, KH A4 and B2 |
+| `car_before` | `car_before_` supplied email | Registration on 25 January 2027, same car delivered on 20 January, §79 deduction, KH A4 only |
+| `january` | both car accounts | Create the two [January car examples](#january-car-examples) together alongside existing logins |
+| `all` | all six accounts | Entire set is created atomically, including eleven locally validated saved filing versions |
 
 Invoice numbering follows `FVYYYYMM##`; `notes` / expense `description` contain stable
 `Seed: ...` labels. CZK invoices include SPAYD/QR data; EUR amounts use a fixed synthetic
@@ -124,12 +128,12 @@ expense breakdowns are populated immediately. SMTP/IMAP credentials are absent, 
 is disabled, and the recurring template has both `active=false` and `auto_send=false`.
 The regular app can still access external services if you configure or invoke them.
 
-Lifecycle dates are relative to `--date`. Tax scenarios deliberately stay in **2026-08**,
-within the implementation's supported reporting year, so their history does not expire
-when the development clock moves. Their taxpayer/document review fingerprints and
-original DPHDP3/DPHKH1/DPHSHV versions are computed from the actual stored data and
-validated against bundled XSDs; identified persons have only DPHDP3/DPHSHV. No EPO
-submission or import is performed (`epoImportVerified=false`). Change a document to
+Lifecycle dates are relative to `--date`. The `vat` and `identified` scenarios stay in
+**2026-08**. The registration and car examples use **2027-01** for their first return regardless of the development clock.
+Review fingerprints and applicable filing versions use the actual stored data. The seed
+checks the XML against bundled XSDs. The `vat` account has all three forms, `identified` has
+DPHDP3/DPHSHV, and `registration`, `car_after` and `car_before` have DPHDP3/DPHKH1.
+No EPO submission or import is performed (`epoImportVerified=false`). Change a document to
 exercise stale-review/history behavior; do not edit immutable saved versions directly.
 
 **Repeated runs:** if any requested account already exists, the whole request fails
@@ -144,6 +148,64 @@ These are compact development examples, not exhaustive coverage. Quarterly profi
 replacement filings, intentionally blocked tax cases, logo/email histories and export
 size limits remain in focused tests or manual scenarios. See [VAT filing scope](vat-filings.md)
 before extending fixtures; do not mark unsupported tax cases as successfully reviewed.
+
+#### January car examples
+
+From the repository root, with the local disposable database initialized, run the following command once. Existing accounts, including `registration_test@example.invalid`, stay unchanged.
+
+```bash
+(cd backend && SEED_CONFIRM_LOCAL=1 bun run seed --scenario january)
+```
+
+If you already created these accounts, use a fresh email to keep your existing data. This example creates `car_after_graf@example.invalid` and `car_before_graf@example.invalid`.
+
+```bash
+(cd backend && SEED_CONFIRM_LOCAL=1 bun run seed graf@example.invalid --scenario january)
+```
+
+Sign in using `password123` unless you set `SEED_PASSWORD`. Both accounts share the same transactions.
+
+- Select **2026** on the dashboard. Each month has one paid invoice issued as a non-payer, with CZK 1,200,000 in receipts for the year and zero VAT. These sales stay out of the January 2027 return.
+- The only expense is `N-AUTO` (CZK 1,000,000 plus CZK 210,000 VAT). Delivery, tax point and first use are 20 January 2027. The invoice arrives on 21 January. The example assumes a direct purchase from a Czech VAT payer, no advance payments and exclusive use for taxable business supplies.
+- On 27 January 2027 both accounts issue `FV20270101` for CZK 100,000 plus 21% VAT (CZK 21,000). The dashboard shows CZK 121,000 received on 29 January. The sale appears on row 1 and in control statement section A4.
+
+In [VAT filings](http://localhost:5173/vat-filings?section=review), select **January 2027**, **VAT return**, **Original**, then **Calculate and validate**. Compare the return and control statement with **Saved versions**. The [Financial Administration calendar](https://financnisprava.gov.cz/cs/danovy-kalendar.aspx?month=0&year=2027) lists 25 February 2027 as the January filing deadline. Never submit the synthetic XML.
+
+| Login | First return period | Deduction | Control statement |
+| --- | --- | --- | --- |
+| `car_after_test@example.invalid` | 15–31 January | Row 40, CZK 210,000 | A4 for the sale and B2 for the car with `pomer="N"` |
+| `car_before_test@example.invalid` | 25–31 January | Row 45, CZK 210,000 with §79(1) confirmed for business property held at registration | A4 for the sale only |
+
+Each return shows the asset once on row 47 and a CZK 189,000 refund on row 65 (CZK 210,000 input VAT less CZK 21,000 output VAT). February has no repeated deduction. The separate `registration` example below retains the December acquisition and mixed activity.
+
+#### Visual check of the first VAT return
+
+With the [local development setup](#local-development-setup) running and its disposable database initialized, run this from the repository root. It adds just the new account even if you previously seeded the other three.
+
+```bash
+(cd backend && SEED_CONFIRM_LOCAL=1 bun run seed --scenario registration)
+```
+
+Sign in as `registration_test@example.invalid` with `password123` unless you set `SEED_PASSWORD`. Open [VAT filings](http://localhost:5173/vat-filings?section=review). Select **January 2027**, **VAT return** and **Original**, then calculate and validate. Expect a partial return for **15–31 January**, warnings including an unreviewed purchase, and no blockers. The January return and control statement in **Saved versions** preserve the initial values for comparison.
+
+| Check | Expected initial result in CZK |
+| --- | --- |
+| `FV20270101` on 14 January | Rows 50 and 51 each show 20,000 |
+| `FV20270102` on 15 January | Row 1 shows a base of 100,000 and VAT of 21,000 |
+| `N-AUTO` in December 2026, 100% business use | Row 45 shows 168,000. Row 47 shows a base of 1,000,000 and VAT of 210,000 |
+| `N-POMER` at 60% and `N-PLNY` at 100% | Row 40 shows a combined base of 10,000 and VAT of 2,100 |
+| Total deductions and refund | Row 63 shows 170,100. Row 65 shows 149,100 |
+| January control statement | A4 for the sale, B2 with `pomer="A"` and VAT of 1,260 for `N-POMER`, B3 with VAT of 840 for `N-PLNY`. No `N-AUTO` entry |
+| February return | No rows 45 or 47 and no refund |
+
+Try each edit from the initial state, save the document and recalculate January.
+
+- Change **N-POMER** to 80% business use. Row 65 increases to **149,520**. Restore 60% before the next check.
+- Open **N-ZASOBY** from the warning. Select ordinary domestic VAT, Czechia, receipt on 9 January 2027, full deduction and the §79(1) property confirmation. Leave fixed asset unset. Row 45 increases to **169,050** and row 65 to **150,150**. The warning for this document disappears.
+
+For a fresh copy, use another base email such as `(cd backend && SEED_CONFIRM_LOCAL=1 bun run seed demo@example.invalid --scenario registration)`. This creates `registration_demo@example.invalid` without changing the existing login.
+
+#### Seed integration test
 
 The seed PostgreSQL integration test runs in a dedicated disposable CI service. Locally,
 create a **new disposable localhost database** named `essential_seed_test` and run:
@@ -266,7 +328,7 @@ When contributing code changes, **always update the documentation** to reflect y
 
 ## VAT filing verification
 
-The filing implementation is deliberately limited to reviewed 2026 cases; [VAT filings](vat-filings.md) records the supported matrix, official structures, rounding and correction limitations. Tests never submit returns or use live taxpayer identities. `vatFiling.test.ts` validates representative XML with the bundled official XSDs, offline. The manifest beside them records original source URLs, versions and SHA-256 checksums; update fixtures and period applicability together when upgrading structures or rules.
+The filing implementation is deliberately limited to reviewed 2026–2027 cases; [VAT filings](vat-filings.md) records the supported matrix, official structures, rounding and correction limitations. Tests never submit returns or use live taxpayer identities. `vatFiling.test.ts` and `vatRegistration.test.ts` validate representative XML with the bundled official XSDs, offline. The manifest beside them records original source URLs, versions and SHA-256 checksums; update fixtures and period applicability together when upgrading structures or rules.
 
 Run the normal complete suites and frontend build from the commands above. The real PostgreSQL migration test is opt-in because it removes filing columns/tables to reconstruct a legacy schema. Use a **fresh, disposable** database named `essential_vat_test` on localhost only. Never point it at application data. For example:
 

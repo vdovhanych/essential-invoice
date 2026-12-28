@@ -7,6 +7,7 @@ import express from 'express';
 import request from 'supertest';
 import { unzipSync, strFromU8 } from 'fflate';
 import { validateXML } from 'xmllint-wasm';
+import type { SeedOptions } from './developmentSeed';
 
 const urlString = process.env.SEED_TEST_DATABASE_URL;
 describe.skipIf(!urlString)('development scenarios on PostgreSQL', () => {
@@ -15,8 +16,9 @@ describe.skipIf(!urlString)('development scenarios on PostgreSQL', () => {
   const email = `seed-${randomUUID()}@example.invalid`;
   const retryEmail = `retry-${randomUUID()}@example.invalid`;
   const secondEmail = `other-${randomUUID()}@example.invalid`;
-  const options = { email: email.toUpperCase(), password: 'test-password-only', date: '2026-10-26', scenarios: ['core', 'vat', 'identified'] as ('core' | 'vat' | 'identified')[] };
-  const emails = [email, `vat_${email}`, `identified_${email}`, retryEmail, `vat_${retryEmail}`, `identified_${retryEmail}`, secondEmail];
+  let options: SeedOptions;
+  let retryEmails: string[] = [];
+  let emails: string[] = [];
   beforeAll(async () => {
     const url = new URL(urlString!);
     if (!['localhost', '127.0.0.1'].includes(url.hostname) || url.pathname !== '/essential_seed_test') throw new Error('Use a disposable localhost essential_seed_test database');
@@ -24,7 +26,12 @@ describe.skipIf(!urlString)('development scenarios on PostgreSQL', () => {
     const db = await import('./init');
     pool = db.pool;
     await db.initializeDatabase();
-    seed = (await import('./developmentSeed')).seedDevelopmentData;
+    const { seedDevelopmentData, seedEmail, seedScenarios } = await import('./developmentSeed');
+    seed = seedDevelopmentData;
+    options = { email: email.toUpperCase(), password: 'test-password-only', date: '2026-10-26', scenarios: [...seedScenarios] };
+    const scenarioEmails = (base: string) => seedScenarios.map(s => seedEmail(base, s));
+    retryEmails = scenarioEmails(retryEmail);
+    emails = [...scenarioEmails(email), ...retryEmails, ...scenarioEmails(secondEmail)];
     vi.stubGlobal('fetch', vi.fn(() => { throw new Error('External network disabled in seed test'); }));
   });
   afterAll(async () => {
@@ -38,7 +45,7 @@ describe.skipIf(!urlString)('development scenarios on PostgreSQL', () => {
 
   it('creates consistent current fixtures, usable PDFs/ISDOC/ZIP, reviewed VAT history and safe local settings', async () => {
     const users = await seed(pool, options);
-    expect(users.map(u => u.scenario)).toEqual(['core', 'vat', 'identified']);
+    expect(users.map(u => u.scenario)).toEqual(['core', 'vat', 'identified', 'registration', 'car_after', 'car_before']);
     const core = users[0].userId;
     const vat = users[1].userId;
     const identified = users[2].userId;
@@ -52,7 +59,7 @@ describe.skipIf(!urlString)('development scenarios on PostgreSQL', () => {
     const { validateFilingXml } = await import('../services/vatFilingXml');
     const { generateAccountantExport, validatePeriod } = await import('../services/accountantExport');
     const invoices = (await pool.query('SELECT * FROM invoices WHERE user_id=ANY($1::uuid[])', [ids])).rows;
-    expect(invoices).toHaveLength(19);
+    expect(invoices).toHaveLength(47);
     expect(invoices.filter(i => i.user_id === core)).toHaveLength(10);
     expect(new Set(invoices.filter(i => i.user_id === core).map(i => i.status))).toEqual(new Set(['paid', 'sent', 'overdue', 'draft', 'cancelled']));
     const ownerRows = (await pool.query('SELECT company_ico,password_hash FROM users WHERE id=ANY($1::uuid[])', [ids])).rows;
@@ -76,7 +83,7 @@ describe.skipIf(!urlString)('development scenarios on PostgreSQL', () => {
     const missing = (await pool.query(`SELECT count(*) FROM invoice_items ii JOIN invoices i ON i.id=ii.invoice_id WHERE i.user_id=ANY($1::uuid[]) AND (ii.vat_rate IS NULL OR ii.vat_amount IS NULL)`, [ids])).rows[0];
     expect(missing.count).toBe('0');
     const expenses = (await pool.query('SELECT * FROM expenses WHERE user_id=ANY($1::uuid[])', [ids])).rows;
-    expect(expenses).toHaveLength(5);
+    expect(expenses).toHaveLength(11);
     for (const e of expenses) {
       expect(e.vat_breakdown.length).toBeGreaterThan(0);
       expect(Math.round(e.vat_breakdown.reduce((s: number, b: any) => s + b.base + b.tax, 0) * 100)).toBe(Math.round(Number(e.total) * 100));
@@ -105,7 +112,7 @@ describe.skipIf(!urlString)('development scenarios on PostgreSQL', () => {
     expect(reviewFiling(io, '2026-08', 'DPHKH1').applicable).toBe(false);
     expect(reviewFiling(io, '2026-08', 'DPHDP3').rows['5'].tax).toBeGreaterThan(0);
     const versions = (await pool.query('SELECT * FROM vat_filing_versions WHERE user_id=ANY($1::uuid[])', [ids])).rows;
-    expect(versions).toHaveLength(5);
+    expect(versions).toHaveLength(11);
     for (const version of versions) {
       expect(version.validation.epoImportVerified).toBe(false);
       expect((await validateFilingXml(version.filing_type, version.xml)).valid).toBe(true);
@@ -152,12 +159,144 @@ describe.skipIf(!urlString)('development scenarios on PostgreSQL', () => {
     expect((await pool.query(`SELECT count(*) FROM invoices i JOIN clients c ON c.id=i.client_id WHERE i.user_id=$1 AND c.user_id<>i.user_id`, [second.userId])).rows[0].count).toBe('0');
   });
 
+  it('adds a standalone first-return login alongside existing accounts and preserves the January baseline', async () => {
+    const { loadFilingSnapshot } = await import('../services/vatFilingData');
+    const { reviewFiling } = await import('../services/vatFiling');
+    const [account] = await seed(pool, { ...options, email: secondEmail, scenarios: ['registration'] });
+    expect(account.email).toBe(`registration_${secondEmail}`);
+    const snapshot = await loadFilingSnapshot(pool, account.userId);
+    expect(snapshot.vatPayer).toBe(true);
+    expect(snapshot.profile).toMatchObject({ status: 'payer', frequency: 'monthly', effectiveFrom: '2027-01-15' });
+    const get = (number: string) => snapshot.documents.find(d => d.number === number)!;
+    expect(get('FV20270101')).toMatchObject({ tax: 0, deliveryDate: '2027-01-14' });
+    expect(get('FV20270102')).toMatchObject({ tax: 21000, deliveryDate: '2027-01-15' });
+    expect(get('N-AUTO').metadata).toMatchObject({ registrationClaim: 'property', assetKind: 'car', deductibleTax: 168000 });
+    expect(get('N-ZASOBY').metadata).toBeNull();
+    const jan = reviewFiling(snapshot, '2027-01', 'DPHDP3');
+    expect(jan.partialPeriod).toEqual({ from: '2027-01-15', to: '2027-01-31' });
+    expect(jan.issues.filter(i => i.severity === 'blocker')).toEqual([]);
+    expect(jan.issues).toContainEqual(expect.objectContaining({ code: 'registration_candidate', documentId: get('N-ZASOBY').id }));
+    expect(jan.rows).toMatchObject({
+      1: { base: 100000, tax: 21000 },
+      40: { base: 10000, tax: 2100 },
+      45: { tax: 168000 },
+      47: { base: 1000000, tax: 210000 },
+      50: { base: 20000 }, 51: { base: 20000 },
+      63: { tax: 170100 }, 65: { tax: 149100 },
+    });
+    const kh = reviewFiling(snapshot, '2027-01', 'DPHKH1');
+    expect(kh.statement.map(s => s.section).sort()).toEqual(['A4', 'B2', 'B3']);
+    expect(kh.statement.find(s => s.section === 'B2')).toMatchObject({
+      documents: [get('N-POMER').id], attributes: { pomer: 'A', zakl_dane1: 6000, dan1: 1260 },
+    });
+    expect(kh.statement.find(s => s.section === 'B3')?.documents).toEqual([get('N-PLNY').id]);
+    const feb = reviewFiling(snapshot, '2027-02', 'DPHDP3');
+    expect(feb.rows[45]).toBeUndefined();
+    expect(feb.rows[47]).toBeUndefined();
+    expect(feb.rows[65].tax).toBe(0);
+    const history = (await pool.query(
+      'SELECT period,filing_type,xml,calculation FROM vat_filing_versions WHERE user_id=$1 ORDER BY filing_type', [account.userId],
+    )).rows;
+    expect(history.map(r => [r.period, r.filing_type])).toEqual([['2027-01', 'DPHDP3'], ['2027-01', 'DPHKH1']]);
+    expect(history[0].xml).toContain('zdobd_od="15.01.2027"');
+    expect(history[0].calculation.rows[65].tax).toBe(149100);
+    expect(history[1].xml).toContain('pomer="A"');
+    expect(history[1].xml).not.toContain('zdobd_od');
+  });
+
+  it('shows 2026 non-payer revenue and a taxable January sale alongside either car deduction', async () => {
+    const { selectSeedScenarios } = await import('./developmentSeed');
+    const { dashboardRouter } = await import('../routes/dashboard');
+    const { loadFilingSnapshot } = await import('../services/vatFilingData');
+    const { reviewFiling } = await import('../services/vatFiling');
+    const pair = await seed(pool, { ...options, email: secondEmail, scenarios: selectSeedScenarios('january') });
+    expect(pair.map(a => a.scenario)).toEqual(['car_after', 'car_before']);
+    for (const { scenario, userId } of pair) {
+      const after = scenario === 'car_after';
+      const effectiveFrom = after ? '2027-01-15' : '2027-01-25';
+      const snapshot = await loadFilingSnapshot(pool, userId);
+      expect(snapshot.profile).toMatchObject({ status: 'payer', frequency: 'monthly', effectiveFrom });
+      expect(snapshot.documents).toHaveLength(14);
+      const priorSales = snapshot.documents.filter(d => d.direction === 'issued' && d.issueDate.startsWith('2026-'));
+      expect(priorSales).toHaveLength(12);
+      for (const sale of priorSales) {
+        expect(sale).toMatchObject({
+          status: 'paid', tax: 0, total: sale.base, buckets: [{ rate: 0, tax: 0 }],
+          metadata: { classification: 'nonpayer_domestic' },
+        });
+      }
+      const sale = snapshot.documents.find(d => d.number === 'FV20270101')!;
+      expect(sale).toMatchObject({
+        direction: 'issued', deliveryDate: '2027-01-27', status: 'paid', paidAt: '2027-01-29',
+        base: 100000, tax: 21000, total: 121000, buckets: [{ rate: 21, base: 100000, tax: 21000 }],
+        metadata: { classification: 'domestic', taxPoint: '2027-01-27' },
+      });
+
+      const app = express();
+      app.use((req, _res, next) => { Object.assign(req, { userId }); next(); });
+      app.use('/dashboard', dashboardRouter);
+      const { body } = await request(app).get('/dashboard').expect(200);
+      const revenue: { month: string; revenue: number; invoiceCount: number }[] = body.monthlyRevenue;
+      expect(revenue).toHaveLength(13);
+      for (const [index, entry] of revenue.entries()) {
+        const month = new Date(entry.month);
+        expect([month.getFullYear(), month.getMonth()]).toEqual(index < 12 ? [2026, index] : [2027, 0]);
+        expect(entry.invoiceCount).toBe(1);
+        expect(entry.revenue).toBeGreaterThan(0);
+      }
+      const amounts = revenue.slice(0, 12).map(r => r.revenue);
+      expect(new Set(amounts).size).toBeGreaterThan(1);
+      expect(amounts.reduce((sum, amount) => sum + amount, 0)).toBe(1200000);
+      expect(revenue[12].revenue).toBe(121000);
+
+      const car = snapshot.documents.find(d => d.number === 'N-AUTO')!;
+      expect(car).toMatchObject({
+        direction: 'received', number: 'N-AUTO', deliveryDate: '2027-01-20', total: 1210000,
+        metadata: {
+          taxPoint: '2027-01-20', receivedDate: '2027-01-21', claimPeriod: '2027-01',
+          assetKind: 'car', assetUseDate: '2027-01-20', deduction: 'full', deductibleTax: 210000,
+        },
+      });
+      expect(car.metadata?.registrationClaim).toBe(after ? undefined : 'property');
+      expect(car.metadata?.registrationDate).toBe(after ? undefined : effectiveFrom);
+      const jan = reviewFiling(snapshot, '2027-01', 'DPHDP3');
+      expect(jan.issues.filter(i => i.severity === 'blocker')).toEqual([]);
+      expect(jan.partialPeriod).toEqual({ from: effectiveFrom, to: '2027-01-31' });
+      expect(jan.rows[1]).toMatchObject({ base: 100000, tax: 21000, documents: [sale.id] });
+      expect(jan.rows[50]).toBeUndefined();
+      expect(jan.rows[51]).toBeUndefined();
+      expect(jan.rows[after ? 40 : 45].tax).toBe(210000);
+      expect(jan.rows[after ? 45 : 40]).toBeUndefined();
+      expect(jan.rows[47]).toMatchObject({ base: 1000000, tax: 210000 });
+      expect(jan.rows[65].tax).toBe(189000);
+      const kh = reviewFiling(snapshot, '2027-01', 'DPHKH1');
+      expect(kh.applicable).toBe(true);
+      expect(kh.statement.map(r => r.section).sort()).toEqual(after ? ['A4', 'B2'] : ['A4']);
+      expect(kh.statement.find(r => r.section === 'A4')).toMatchObject({
+        documents: [sale.id], attributes: { zakl_dane1: 100000, dan1: 21000 },
+      });
+      const history = (await pool.query(
+        'SELECT filing_type,xml FROM vat_filing_versions WHERE user_id=$1 AND period=$2 ORDER BY filing_type',
+        [userId, '2027-01'],
+      )).rows;
+      expect(history.map(r => r.filing_type)).toEqual(['DPHDP3', 'DPHKH1']);
+      expect(history[0].xml).toContain(after ? 'odp_tuz23_nar="210000"' : 'odp_rez_nar="210000"');
+      expect(history[0].xml).toContain('od_maj="210000"');
+      expect(history[1].xml).toContain('VetaA4');
+      expect(history[1].xml.includes('VetaB2')).toBe(after);
+      if (after) expect(history[1].xml).toContain('pomer="N"');
+      const feb = reviewFiling(snapshot, '2027-02', 'DPHDP3');
+      expect(feb.rows[47]).toBeUndefined();
+      expect(feb.rows[63].tax).toBe(0);
+    }
+  });
+
   it('rolls back a mid-seed SQL failure and allows the exact same request to succeed afterwards', async () => {
     // Scratch database only: fail in the second scenario, after core has finished.
     await pool.query("ALTER TABLE expenses ADD CONSTRAINT seed_test_failure CHECK(description <> 'Seed: mixed-supplier-rounding') NOT VALID");
     try {
       await expect(seed(pool, { ...options, email: retryEmail })).rejects.toThrow('seed_test_failure');
-      expect((await pool.query('SELECT count(*) FROM users WHERE email=ANY($1::text[])', [[retryEmail, `vat_${retryEmail}`, `identified_${retryEmail}`]])).rows[0].count).toBe('0');
+      expect((await pool.query('SELECT count(*) FROM users WHERE email=ANY($1::text[])', [retryEmails])).rows[0].count).toBe('0');
     } finally { await pool.query('ALTER TABLE expenses DROP CONSTRAINT seed_test_failure'); }
     const [created] = await seed(pool, { ...options, email: retryEmail });
     expect((await pool.query('SELECT count(*) FROM invoices WHERE user_id=$1', [created.userId])).rows[0].count).toBe('10');

@@ -44,21 +44,49 @@ export function defaultFilingPeriod(
     frequency === 'quarterly' ? Math.floor(month / 3) * 3 : month,
     0,
   );
-  const supportedYear = 2026;
-  const lastMonth =
-    end.getFullYear() < supportedYear
-      ? 0
-      : end.getFullYear() > supportedYear
-        ? 11
-        : end.getMonth();
-  return frequency === 'quarterly'
-    ? `2026-Q${Math.floor(lastMonth / 3) + 1}`
-    : `2026-${String(lastMonth + 1).padStart(2, '0')}`;
+  const periods = filingPeriods(frequency);
+  const completed =
+    frequency === 'quarterly'
+      ? `${end.getFullYear()}-Q${Math.floor(end.getMonth() / 3) + 1}`
+      : `${end.getFullYear()}-${String(end.getMonth() + 1).padStart(2, '0')}`;
+  if (completed < periods[0]) return periods[0];
+  return completed > periods[periods.length - 1]
+    ? periods[periods.length - 1]
+    : completed;
 }
 export const filingPeriods = (frequency: string = 'monthly') =>
-  frequency === 'quarterly'
-    ? [1, 2, 3, 4].map((q) => `2026-Q${q}`)
-    : Array.from(
-        { length: 12 },
-        (_, i) => `2026-${String(i + 1).padStart(2, '0')}`,
-      );
+  [2026, 2027].flatMap((year) =>
+    frequency === 'quarterly'
+      ? [1, 2, 3, 4].map((q) => `${year}-Q${q}`)
+      : Array.from(
+          { length: 12 },
+          (_, i) => `${year}-${String(i + 1).padStart(2, '0')}`,
+        ),
+  );
+
+export function periodDates(period: string) {
+  const [year, part] = period.split('-');
+  const quarter = part.startsWith('Q');
+  const month = quarter ? (Number(part.slice(1)) - 1) * 3 : Number(part) - 1;
+  return {
+    from: new Date(Number(year), month, 1),
+    to: new Date(Number(year), month + (quarter ? 3 : 1), 0),
+  };
+}
+
+export function availableFilingPeriods(profile?: FilingProfile | null) {
+  const periods = filingPeriods(profile?.frequency);
+  if (!profile?.effectiveFrom) return periods;
+  const start = new Date(`${profile.effectiveFrom}T00:00:00`);
+  // Keep the month or quarter containing the registration day.
+  return periods.filter((period) => periodDates(period).to >= start);
+}
+
+export function initialFilingPeriod(
+  profile?: FilingProfile | null,
+  now = new Date(),
+) {
+  const period = defaultFilingPeriod(profile?.frequency, now);
+  const available = availableFilingPeriods(profile);
+  return available.includes(period) ? period : (available[0] ?? '');
+}

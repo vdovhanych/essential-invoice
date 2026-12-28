@@ -1,4 +1,4 @@
-import { assertLocalSeedEnvironment, seedDevelopmentData, seedScenarios, validateSeedOptions, type SeedScenario } from './developmentSeed';
+import { assertLocalSeedEnvironment, seedDevelopmentData, seedScenarios, selectSeedScenarios, validateSeedOptions } from './developmentSeed';
 
 async function main() {
   assertLocalSeedEnvironment(process.env);
@@ -13,10 +13,10 @@ async function main() {
     else if (value.startsWith('--')) throw new Error('Unknown seed option; use --scenario and --date');
     else positional.push(value);
   }
-  if (positional.length > 2) throw new Error('Usage: bun run seed [email] [password] [--scenario core|vat|identified|all] [--date YYYY-MM-DD]');
+  if (positional.length > 2) throw new Error(`Usage: bun run seed [email] [password] [--scenario ${seedScenarios.join('|')}|january|all] [--date YYYY-MM-DD]`);
   const options = {
     email: positional[0] || 'test@example.invalid', password: positional[1] || process.env.SEED_PASSWORD || 'password123', date,
-    scenarios: scenario === 'all' ? [...seedScenarios] : [scenario as SeedScenario],
+    scenarios: selectSeedScenarios(scenario),
   };
   validateSeedOptions(options);
   // Load DB only after local safeguards and CLI validation. Never start the server/jobs.
