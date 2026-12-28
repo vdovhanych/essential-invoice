@@ -1,3 +1,4 @@
+import { getEurCzkRate } from './cnbExchangeRate';
 import { query } from '../db/init';
 import { calculateInvoiceTax } from '../utils/money';
 
@@ -25,6 +26,8 @@ export async function loadInvoiceDocument(invoiceId: string, userId: string) {
     c.company_name AS client_name, c.address AS client_address, c.ico AS client_ico, c.dic AS client_dic,
     u.name AS user_name, u.company_name AS user_company_name, u.company_address AS user_address,
     u.company_ico AS user_ico, u.company_dic AS user_dic, u.vat_payer AS user_vat_payer,
+    u.vat_filing_profile->>'status' AS vat_filing_status,
+    u.vat_filing_profile->>'effectiveFrom' AS vat_effective_from,
     u.bank_account AS user_bank_account, u.bank_code AS user_bank_code
     FROM invoices i JOIN clients c ON c.id = i.client_id AND c.user_id = i.user_id JOIN users u ON u.id = i.user_id
     WHERE i.id = $1 AND i.user_id = $2`, [invoiceId, userId]);
@@ -38,6 +41,20 @@ export async function loadInvoiceDocument(invoiceId: string, userId: string) {
 export function documentDate(value: string | Date): string {
   if (value instanceof Date) return `${value.getFullYear()}-${String(value.getMonth() + 1).padStart(2, '0')}-${String(value.getDate()).padStart(2, '0')}`;
   return String(value).slice(0, 10);
+}
+
+// The dashboard keeps the issue-date equivalent. Tax documents may need a
+// different CZK conversion for the same EUR amounts.
+export async function vatExchangeRateOn(
+  taxPoint: Date | string, issueDate: Date | string | null, issueRate: number | null,
+) {
+  const date = documentDate(taxPoint);
+  const rate = issueDate && date === documentDate(issueDate) && issueRate
+    ? issueRate
+    : (await getEurCzkRate(date))?.rate;
+  if (!rate || !Number.isFinite(rate) || rate <= 0)
+    throw new ExportError('Missing EUR/CZK rate for VAT on ' + date);
+  return rate;
 }
 
 export function safeFilename(value: string): string {

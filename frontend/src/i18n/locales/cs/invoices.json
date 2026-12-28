@@ -360,6 +360,8 @@
     "selector": "DPH",
     "showControls": "Nastavit DPH u položek",
     "customRate": "Jiná sazba…",
+    "registrationReview": "Zkontrolujte sazby DPH a firemní DIČ. Neodpovídají registraci k datu plnění.",
+    "autoSendReview": "Zkontrolujte sazby DPH a firemní DIČ. Pokud neodpovídají registraci v den vystavení, faktura zůstane jako koncept a neodešle se.",
     "differentDate": "Jiné datum zdanitelného plnění",
     "reverseShort": "Přenesená DPH",
     "exemptShort": "Osvobozeno",

@@ -4,9 +4,23 @@ import { query } from '../db/init';
 import { vatValidation } from '../utils/vatValidation';
 import { calculateInvoiceTax } from '../utils/money';
 import { AuthRequest } from '../middleware/auth';
+import { documentDate } from '../services/invoiceDocument';
+import { todayInPrague } from '../utils/vatStatus';
 import { generateInvoiceFromRecurring } from '../services/recurringInvoiceGenerator';
 
 export const recurringRouter: ReturnType<typeof Router> = Router();
+
+// The scheduled day (1–28) is a calendar date, independent of server time.
+// A future start is inclusive. For an existing start, pick the next day after today.
+function nextScheduledDate(start: string, day: number) {
+  const today = todayInPrague();
+  const first = start > today ? start : today;
+  const candidate = first.slice(0, 7) + '-' + String(day).padStart(2, '0');
+  if (candidate >= start && candidate > today) return candidate;
+  const next = new Date(candidate);
+  next.setUTCMonth(next.getUTCMonth() + 1);
+  return next.toISOString().slice(0, 10);
+}
 
 // Get all recurring invoice templates
 recurringRouter.get('/', async (req: AuthRequest, res: Response) => {
@@ -19,7 +33,7 @@ recurringRouter.get('/', async (req: AuthRequest, res: Response) => {
                 'vatRate', COALESCE(rii.vat_rate, ri.vat_rate), 'vatTreatment', rii.vat_treatment))
                FROM recurring_invoice_items rii WHERE rii.recurring_invoice_id = ri.id) as tax_items
        FROM recurring_invoices ri
-       JOIN clients c ON ri.client_id = c.id
+       JOIN clients c ON ri.client_id = c.id AND c.user_id = ri.user_id
        WHERE ri.user_id = $1
        ORDER BY ri.created_at DESC`,
       [req.userId]
@@ -33,9 +47,9 @@ recurringRouter.get('/', async (req: AuthRequest, res: Response) => {
       currency: row.currency,
       vatRate: parseFloat(row.vat_rate),
       dayOfMonth: row.day_of_month,
-      startDate: row.start_date,
-      endDate: row.end_date,
-      nextGenerationDate: row.next_generation_date,
+      startDate: documentDate(row.start_date),
+      endDate: row.end_date ? documentDate(row.end_date) : null,
+      nextGenerationDate: documentDate(row.next_generation_date),
       paymentTerms: row.payment_terms,
       autoSend: row.auto_send,
       active: row.active,
@@ -58,7 +72,7 @@ recurringRouter.get('/:id', async (req: AuthRequest, res: Response) => {
     const templateResult = await query(
       `SELECT ri.*, c.company_name as client_name, c.primary_email as client_email
        FROM recurring_invoices ri
-       JOIN clients c ON ri.client_id = c.id
+       JOIN clients c ON ri.client_id = c.id AND c.user_id = ri.user_id
        WHERE ri.id = $1 AND ri.user_id = $2`,
       [req.params.id, req.userId]
     );
@@ -82,9 +96,9 @@ recurringRouter.get('/:id', async (req: AuthRequest, res: Response) => {
       vatRate: parseFloat(row.vat_rate),
       notes: row.notes,
       dayOfMonth: row.day_of_month,
-      startDate: row.start_date,
-      endDate: row.end_date,
-      nextGenerationDate: row.next_generation_date,
+      startDate: documentDate(row.start_date),
+      endDate: row.end_date ? documentDate(row.end_date) : null,
+      nextGenerationDate: documentDate(row.next_generation_date),
       paymentTerms: row.payment_terms,
       autoSend: row.auto_send,
       active: row.active,
@@ -114,7 +128,7 @@ recurringRouter.get('/:id', async (req: AuthRequest, res: Response) => {
 recurringRouter.post('/',
   body('clientId').isUUID(),
   body('dayOfMonth').isInt({ min: 1, max: 28 }),
-  body('startDate').isISO8601(),
+  body('startDate').isISO8601({ strict: true }),
   body('items').isArray({ min: 1 }),
   body('items.*.description').isLength({ max: 150 }),
   ...vatValidation(),
@@ -146,27 +160,7 @@ recurringRouter.post('/',
         return res.status(400).json({ error: 'End date must be after start date' });
       }
 
-      // Calculate next generation date
-      const start = new Date(startDate);
-      let nextGenDate: Date;
-      const today = new Date();
-      today.setHours(0, 0, 0, 0);
-
-      if (start > today) {
-        // Start date is in the future, use it
-        nextGenDate = new Date(start.getFullYear(), start.getMonth(), dayOfMonth);
-        if (nextGenDate < start) {
-          nextGenDate.setMonth(nextGenDate.getMonth() + 1);
-        }
-      } else {
-        // Start date is today or in the past, find next occurrence
-        nextGenDate = new Date(today.getFullYear(), today.getMonth(), dayOfMonth);
-        if (nextGenDate <= today) {
-          nextGenDate.setMonth(nextGenDate.getMonth() + 1);
-        }
-      }
-
-      const nextGenStr = nextGenDate.toISOString().split('T')[0];
+      const nextGenStr = nextScheduledDate(documentDate(startDate), Number(dayOfMonth));
 
       const templateResult = await query(
         `INSERT INTO recurring_invoices (user_id, client_id, currency, vat_rate, notes, day_of_month, start_date, end_date, next_generation_date, payment_terms, auto_send)
@@ -189,7 +183,7 @@ recurringRouter.post('/',
 
       res.status(201).json({
         id: template.id,
-        nextGenerationDate: template.next_generation_date,
+        nextGenerationDate: documentDate(template.next_generation_date),
         active: template.active,
       });
     } catch (error) {
@@ -201,6 +195,8 @@ recurringRouter.post('/',
 
 // Update recurring invoice template
 recurringRouter.put('/:id',
+  body('dayOfMonth').optional().isInt({ min: 1, max: 28 }),
+  body('startDate').optional().isISO8601({ strict: true }),
   body('items').optional().isArray({ min: 1 }),
   body('items.*.description').optional().isLength({ max: 150 }),
   ...vatValidation(),
@@ -235,18 +231,11 @@ recurringRouter.put('/:id',
         return res.status(400).json({ error: 'Include items when changing VAT' });
       }
 
-      // Recalculate next_generation_date if dayOfMonth changed
-      let nextGenStr = existing.rows[0].next_generation_date;
-      const newDayOfMonth = dayOfMonth ?? existing.rows[0].day_of_month;
-      if (dayOfMonth && dayOfMonth !== existing.rows[0].day_of_month) {
-        const today = new Date();
-        today.setHours(0, 0, 0, 0);
-        const nextGen = new Date(today.getFullYear(), today.getMonth(), newDayOfMonth);
-        if (nextGen <= today) {
-          nextGen.setMonth(nextGen.getMonth() + 1);
-        }
-        nextGenStr = nextGen.toISOString().split('T')[0];
-      }
+      const previous = existing.rows[0];
+      const start = documentDate(startDate ?? previous.start_date);
+      const day = Number(dayOfMonth ?? previous.day_of_month);
+      const changed = day !== previous.day_of_month || start !== documentDate(previous.start_date);
+      const nextGenStr = changed ? nextScheduledDate(start, day) : previous.next_generation_date;
 
       await query(
         `UPDATE recurring_invoices SET

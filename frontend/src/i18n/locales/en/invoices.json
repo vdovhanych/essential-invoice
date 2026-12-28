@@ -356,6 +356,8 @@
     "selector": "VAT",
     "showControls": "Set VAT on items",
     "customRate": "Custom rate…",
+    "registrationReview": "Check the VAT rates and company VAT ID against your registration on the tax-point date.",
+    "autoSendReview": "Check the VAT rates and company VAT ID. If they conflict with the registration on the issue date, the invoice will remain a draft and will not be sent.",
     "differentDate": "Different tax-point date",
     "reverseShort": "Reverse charge",
     "exemptShort": "Exempt",

@@ -59,6 +59,7 @@ export default function Profile() {
   };
 
   const [formData, setFormData] = useState(initialFormData);
+  const usesCompanyDic = formData.vatPayer || user?.vatFilingStatus === 'payer' || user?.vatFilingStatus === 'identified';
   // Last saved state — the save bar only appears once formData drifts from it
   const [savedForm, setSavedForm] = useState(initialFormData);
 
@@ -430,9 +431,9 @@ export default function Profile() {
               value={formData.companyDic}
               onChange={handleChange}
               className="input"
-              disabled={!formData.vatPayer}
+              disabled={!usesCompanyDic}
             />
-            {!formData.vatPayer && (
+            {!usesCompanyDic && (
               <p className="text-xs text-text-muted mt-1">{t('company.dicNotRequired')}</p>
             )}
           </div>
@@ -444,6 +445,7 @@ export default function Profile() {
             id="vatPayer"
             name="vatPayer"
             checked={formData.vatPayer}
+            disabled={!!user?.vatFilingStatus}
             onChange={handleChange}
             className="mt-1 h-4 w-4 text-accent border-border-strong rounded-sm focus:border-accent"
           />
@@ -452,7 +454,7 @@ export default function Profile() {
               {t('company.vatPayer')}
             </label>
             <p className="text-xs text-text-muted mt-1">
-              {t('company.vatPayerHelp')}
+              {t(user?.vatFilingStatus ? 'company.vatManaged' : 'company.vatPayerHelp')}
             </p>
             <Link className="inline-flex min-h-11 items-center text-sm text-accent underline" to="/vat-filings?section=profile">
               {t('company.vatRegistration')}

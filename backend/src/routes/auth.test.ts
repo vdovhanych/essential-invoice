@@ -385,18 +385,34 @@ describe('Auth Routes', () => {
   });
 
   describe.each(['get', 'put'] as const)('%s /auth/me filing status', method => {
+    it('does not present a future registration as active today', async () => {
+      const token = jwt.sign({ userId: 'owner', email: 'test@example.com' }, 'test-secret-at-least-16-chars');
+      mockedQuery.mockResolvedValueOnce({ rows: [{
+        id: 'owner', vat_payer: true, vat_filing_status: 'payer', vat_effective_from: '2099-01-15',
+      }] } as any);
+      const response = await request(app)[method]('/auth/me')
+        .set('Authorization', 'Bearer ' + token)
+        .send(method === 'put' ? { vatPayer: false } : undefined);
+      expect(response.body).toMatchObject({
+        vatPayer: false, vatFilingStatus: 'payer', vatFilingEffectiveFrom: '2099-01-15',
+      });
+      if (method === 'put') expect(mockedQuery.mock.calls[0][0]).toContain("COALESCE((vat_filing_profile->>'status') = 'payer'");
+    });
+
     it.each(['identified', 'payer', 'nonpayer', null])('returns saved status %s without the taxpayer profile', async status => {
       const userId = 'test-user-id';
       const token = jwt.sign({ userId, email: 'test@example.com' }, 'test-secret-at-least-16-chars');
       mockedQuery.mockResolvedValueOnce({ rows: [{
         id: userId, email: 'test@example.com', name: 'Test User',
-        vat_payer: status === 'payer', vat_filing_status: status,
+        vat_payer: status === 'payer', vat_filing_status: status, vat_effective_from: '2025-01-01',
       }] } as any);
       const response = await request(app)[method]('/auth/me')
         .set('Authorization', `Bearer ${token}`)
         .send(method === 'put' ? { name: 'Test User', vatFilingStatus: 'ignored' } : undefined);
       expect(response.status).toBe(200);
       expect(response.body.vatFilingStatus).toBe(status);
+      expect(response.body.vatFilingEffectiveFrom).toBe('2025-01-01');
+      expect(response.body.vatPayer).toBe(status === 'payer');
       expect(response.body).not.toHaveProperty('vatFilingProfile');
       expect(mockedQuery.mock.calls[0][0]).toContain("vat_filing_profile->>'status' AS vat_filing_status");
       expect(mockedQuery.mock.calls[0][1]).toContain(userId);

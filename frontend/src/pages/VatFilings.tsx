@@ -3,7 +3,6 @@ import {
   prefillFilingProfile,
   availableFilingPeriods,
   initialFilingPeriod,
-  filingPeriods,
 } from '../utils/vatFilingForm';
 import {
   FileCheck2,
@@ -72,6 +71,12 @@ type Lists = {
   branches: { c_ufo: string; c_pracufo: string; nazu_pracufo: string }[];
   countries: { kod2: string; naz_zeme_c25: string; naz_zeme_a25: string }[];
 };
+function needsReview(d: FilingDocument) {
+  const m = d.metadata;
+  return !m || m.reviewedFingerprint !== d.fingerprint || m.classification === 'unsupported' ||
+    (d.direction === 'received' && m.deduction === 'unknown');
+}
+
 export default function VatFilings() {
   const { refreshUser } = useAuth();
   const actionPending = useRef(false);
@@ -115,6 +120,13 @@ export default function VatFilings() {
   const selected = workspace?.documents.find(
     (d) => d.id === params.get('document'),
   );
+  const [pendingOnly, setPendingOnly] = useState(false);
+  const search = documentSearch.trim().toLocaleLowerCase();
+  const visibleDocuments = section === 'documents' && !selected && workspace
+    ? workspace.documents.filter(d =>
+        (!pendingOnly || needsReview(d)) &&
+        [d.number, d.sourceNumber, d.clientName].some(value => value?.toLocaleLowerCase().includes(search)))
+    : [];
   const effective = workspace?.profile?.effectiveFrom;
   const beforeRegistration =
     workspace?.profile?.status === 'payer' &&
@@ -128,9 +140,14 @@ export default function VatFilings() {
     claiming && beforeRegistration && metadata.classification === 'domestic';
   const automatic =
     atRegistration || metadata.deduction === 'partial' || !!metadata.assetKind;
+  const approvalYear = Number(profile.effectiveFrom.slice(0, 4)) + 1;
+  const showApproval = profile.status === 'payer' && profile.frequency === 'quarterly' &&
+    availableFilingPeriods(profile).some((p) => p.startsWith(approvalYear + '-'));
   const dirty =
     section === 'profile' &&
     (!workspace?.profile ||
+      (workspace.profile.status === 'payer') !== workspace.vatPayer ||
+      profile.quarterlyApprovalYear !== workspace.profile.quarterlyApprovalYear ||
       Object.keys(blankProfile).some(
         (key) =>
           profile[key as keyof FilingProfile] !==
@@ -200,6 +217,14 @@ export default function VatFilings() {
     setSavedDetail(null);
     setParams({ section: value, ...(id ? { document: id } : {}) });
   };
+  function updateProfile(name: keyof FilingProfile, value: string) {
+    setProfile(previous => {
+      const updated = { ...previous, [name]: value };
+      if (['effectiveFrom', 'status', 'frequency', 'vatId'].includes(name) && value !== previous[name])
+        delete updated.quarterlyApprovalYear;
+      return updated;
+    });
+  }
   const field = (name: keyof FilingProfile, inputType = 'text') => (
     <label className="label" key={name}>
       {t(`fields.${name}`)}
@@ -207,20 +232,11 @@ export default function VatFilings() {
         className="input mt-1 min-w-0"
         type={inputType}
         maxLength={name === 'houseOrientation' ? 4 : 150}
+        required={name === 'effectiveFrom' && profile.status !== 'nonpayer'}
         list={name === 'activityCode' ? 'vat-activities' : undefined}
         value={profile[name] ?? ''}
-        onInput={
-          inputType === 'date'
-            ? (e) => {
-                const value = e.currentTarget.value;
-                setProfile((previous) => ({ ...previous, [name]: value }));
-              }
-            : undefined
-        }
-        onChange={(e) => {
-          const value = e.target.value;
-          setProfile((previous) => ({ ...previous, [name]: value }));
-        }}
+        onInput={inputType === 'date' ? (e) => updateProfile(name, e.currentTarget.value) : undefined}
+        onChange={(e) => updateProfile(name, e.target.value)}
       />
     </label>
   );
@@ -348,7 +364,7 @@ export default function VatFilings() {
                   <tr key={n} className="border-t border-border">
                     <th className="p-2 text-left">
                       {n}
-                      {['45', '47', '50', '51'].includes(n) && (
+                      {['45', '47', '50', '51', '62', '63', '64', '65'].includes(n) && (
                         <span className="block font-normal text-text-muted">
                           {t(`rows.${n}`)}
                         </span>
@@ -466,7 +482,11 @@ export default function VatFilings() {
           onSubmit={(e) => {
             e.preventDefault();
             void action(async () => {
-              await api.put(`${endpoint}/profile`, profile);
+              await api.put(`${endpoint}/profile`, {
+                ...profile,
+                quarterlyApprovalYear: showApproval && profile.quarterlyApprovalYear === approvalYear
+                  ? approvalYear : undefined,
+              });
               await load();
               await refreshUser();
               if (
@@ -491,6 +511,13 @@ export default function VatFilings() {
             </Link>
           </div>
           <p className="text-sm text-text-muted">{t('profileHint')}</p>
+          {profile.status !== 'nonpayer' && profile.vatId &&
+            profile.vatId.replace(/\s/g, '').toUpperCase() !== workspace.profileDefaults?.vatId && (
+              <p className="rounded-xl bg-accent-tint p-3 text-sm text-text" role="status">
+                {t('companyVatMismatch')}{' '}
+                <Link className="text-accent-link underline" to="/profile/company">{t('openProfile')}</Link>
+              </p>
+            )}
           <div className="grid sm:grid-cols-2 lg:grid-cols-3 gap-4">
             {(['status', 'personType', 'frequency'] as const).map((k) => (
               <label key={k} className="label">
@@ -498,9 +525,7 @@ export default function VatFilings() {
                 <select
                   className="input mt-1 min-w-0"
                   value={profile[k]}
-                  onChange={(e) =>
-                    setProfile({ ...profile, [k]: e.target.value })
-                  }
+                  onChange={(e) => updateProfile(k, e.target.value)}
                 >
                   {(k === 'status'
                     ? ['nonpayer', 'payer', 'identified']
@@ -571,6 +596,20 @@ export default function VatFilings() {
               </select>
             </label>
           </div>
+          {showApproval && (
+            <label className="flex items-start gap-3 text-sm text-text-secondary">
+              <input
+                type="checkbox"
+                className="mt-0.5 size-4 shrink-0 accent-accent"
+                checked={profile.quarterlyApprovalYear === approvalYear}
+                onChange={(e) => setProfile({
+                  ...profile,
+                  quarterlyApprovalYear: e.target.checked ? approvalYear : undefined,
+                })}
+              />
+              {t('quarterlyApproval', { year: approvalYear })}
+            </label>
+          )}
           <datalist id="vat-activities">
             {lists.activities?.map((a) => (
               <option key={a.c_nace} value={a.c_nace}>
@@ -607,37 +646,31 @@ export default function VatFilings() {
               onChange={(e) => setDocumentSearch(e.target.value)}
             />
           </label>
+          {workspace.documents.length > 0 && (
+            <label className="flex min-h-11 items-center gap-2 text-sm text-text">
+              <input type="checkbox" className="size-4 accent-accent" checked={pendingOnly}
+                onChange={e => setPendingOnly(e.target.checked)} />
+              {t('pendingOnly')}
+            </label>
+          )}
           {workspace.documents.length === 0 && (
             <div className="card text-sm text-text-muted">
               {t('noDocuments')}
             </div>
           )}
           <SettingsGroup caption={t('documentHint')} inset="label">
-            {workspace.documents
-              .filter((d) =>
-                `${d.number} ${d.clientName}`
-                  .toLocaleLowerCase()
-                  .includes(documentSearch.toLocaleLowerCase()),
-              )
-              .map((d) => (
-                <SettingsRow
-                  key={`${d.direction}-${d.id}`}
-                  label={`${d.number} · ${d.clientName}`}
-                  value={t(
-                    d.metadata?.reviewedFingerprint === d.fingerprint
-                      ? 'reviewed'
-                      : 'needsReview',
-                  )}
-                  onClick={() => choose('documents', d.id)}
-                />
-              ))}
+            {visibleDocuments.map((d) => (
+              <SettingsRow
+                key={`${d.direction}-${d.id}`}
+                label={`${d.number} · ${d.clientName}`}
+                value={t(needsReview(d) ? 'needsReview' : 'reviewed')}
+                onClick={() => choose('documents', d.id)}
+              />
+            ))}
           </SettingsGroup>
-          {workspace.documents.length > 0 &&
-            !workspace.documents.some((d) =>
-              `${d.number} ${d.clientName}`
-                .toLocaleLowerCase()
-                .includes(documentSearch.toLocaleLowerCase()),
-            ) && <p className="text-sm text-text-muted">{t('noMatches')}</p>}
+          {workspace.documents.length > 0 && !visibleDocuments.length && (
+            <p className="text-sm text-text-muted">{t('noMatches')}</p>
+          )}
         </section>
       )}
       {workspace && section === 'documents' && selected && (
@@ -689,6 +722,11 @@ export default function VatFilings() {
               'eu_service',
               'nonpayer_domestic',
             ])}
+            {selected.direction === 'received' &&
+              workspace.profile?.status === 'payer' &&
+              metadata.classification === 'nonpayer_domestic' && (
+                <p className="self-end text-sm text-text-muted">{t('nonpayerPurchase')}</p>
+              )}
             {metaSelect('documentKind', [
               'ordinary',
               'advance',
@@ -804,7 +842,7 @@ export default function VatFilings() {
                           }
                         >
                           <option value="">{t('select')}</option>
-                          {filingPeriods(workspace.profile?.frequency).map(
+                          {availableFilingPeriods(workspace.profile).map(
                             (p) => (
                               <option key={p}>{p}</option>
                             ),

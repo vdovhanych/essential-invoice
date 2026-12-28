@@ -20,6 +20,7 @@
     "dicNotRequired": "Tax ID is not required for non-VAT payers",
     "vatPayer": "I am a VAT payer",
     "vatRegistration": "VAT registration and identified person settings",
+    "vatManaged": "Manage your VAT status in VAT filings. Invoices use the VAT ID from these company details.",
     "vatPayerHelp": "If you are not a VAT payer, invoices will show \"Non-VAT payer\" instead of Tax ID",
     "address": "Address",
     "bankAccount": "Bank account number",

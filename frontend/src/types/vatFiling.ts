@@ -11,6 +11,7 @@ export interface FilingProfile {
   status: 'nonpayer' | 'payer' | 'identified';
   personType: 'individual' | 'legal';
   frequency: 'monthly' | 'quarterly';
+  quarterlyApprovalYear?: number;
   vatId: string;
   firstName: string;
   lastName: string;

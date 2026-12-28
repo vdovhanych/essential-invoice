@@ -114,7 +114,7 @@ export function reviewFiling(
     mode,
     schemaVersion: schemas[type],
     applicable: false,
-    reason: 'no_activity',
+    reason: 'review_required',
     issues,
     rows: {},
     statement: [],
@@ -141,12 +141,13 @@ export function reviewFiling(
     return result;
   }
   const firstReturn = p.status === 'payer' && inPeriod(p.effectiveFrom, b);
-  if (
-    p.status === 'payer' &&
-    b.quarter &&
-    p.effectiveFrom?.startsWith(String(b.year))
-  )
-    issue('registration_monthly');
+  if (p.status === 'payer' && b.quarter) {
+    const registered = Number(p.effectiveFrom.slice(0, 4));
+    if (b.year === registered) issue('registration_monthly');
+    // §99a(3) permits the following year only by tax office decision.
+    if (b.year === registered + 1 && p.quarterlyApprovalYear !== b.year)
+      issue('quarterly_approval');
+  }
   const active = {
     from: p.effectiveFrom > b.from ? p.effectiveFrom : b.from,
     to: b.to,
@@ -428,6 +429,20 @@ export function reviewFiling(
         issue('eu_line_treatment', d);
     } else if (m.country !== 'CZ') issue('domestic_country', d);
     if (cls === 'nonpayer_domestic' && !priorSale) {
+      // A payer can buy from a Czech nonpayer. Only an explicitly reviewed
+      // zero-tax purchase without a claim stays outside both forms.
+      if (received && p.status === 'payer') {
+        if (!validDate(m.receivedDate)) issue('receipt_date', d);
+        if (m.deduction !== 'none' || m.deductibleTax !== 0 || m.claimPeriod)
+          issue('no_deduction', d);
+        if (
+          d.tax !== 0 || d.total !== d.base || !d.buckets.length ||
+          d.buckets.some((v) => v.rate !== 0 || v.tax !== 0 || v.base < 0) ||
+          sum(d.buckets.map((v) => v.base)) !== d.base
+        )
+          issue('nonpayer_tax', d);
+        continue;
+      }
       if (
         p.status === 'payer' ||
         (!received && d.tax !== 0) ||
@@ -485,6 +500,7 @@ export function reviewFiling(
       d.buckets.some(
         (v) =>
           ![0, 12, 21].includes(v.rate) ||
+          (v.tax > 0 && (!v.rate || !v.base)) ||
           ![v.base, v.tax].every((n) => Number.isFinite(n) && n >= 0),
       )
     ) {
@@ -497,6 +513,10 @@ export function reviewFiling(
       add(d.base, d.tax) !== d.total
     )
       issue('totals_mismatch', d);
+    // Keep supplier rounding, but flag even reconciling totals if the rate
+    // and recorded tax disagree. A reviewer can check the original document.
+    if (cls === 'domestic' && d.buckets.some(v => roundMoney(v.base * v.rate / 100) !== v.tax))
+      issue('recorded_tax_review', d, undefined, 'warning');
     if (priorSale) {
       // §79(7): pre-registration domestic sales in the same year cancel out
       // of the §76 coefficient and never enter the control statement.
@@ -564,7 +584,10 @@ export function reviewFiling(
       } else if (m.deductibleTax !== 0 || m.claimPeriod)
         issue('no_deduction', d);
     }
-    const { amounts, deductibleTax } = filingAmounts(d.buckets, m, rate);
+    // Issued domestic EUR documents are converted per line in PDF/ISDOC.
+    // filingAmounts then groups the converted amounts by VAT rate.
+    const perLine = !received && cls === 'domestic' && d.currency === 'EUR' && d.lines.length > 0;
+    const { amounts, deductibleTax } = filingAmounts(perLine ? d.lines : d.buckets, m, rate);
     if (received && claimsVat(m)) {
       if (
         !Number.isFinite(m.deductibleTax) ||
@@ -612,7 +635,7 @@ export function reviewFiling(
       }
     }
     const dd = { c_evid_dd: d.sourceNumber, dppd: xmlDate(m.taxPoint) };
-    if (!d.sourceNumber || d.sourceNumber.length > 60)
+    if (!d.sourceNumber?.trim() || d.sourceNumber.length > 60)
       issue('document_number', d);
     if (
       cls === 'domestic' &&
@@ -793,7 +816,9 @@ export function reviewFiling(
       ? 'nonpayer'
       : type === 'DPHKH1' && p.status === 'identified'
         ? 'identified_no_kh'
-        : 'no_activity';
+        : issues.some(i => i.severity === 'blocker')
+          ? 'review_required'
+          : 'no_activity';
   issue('epo_check', undefined, undefined, 'warning');
   return result;
 }

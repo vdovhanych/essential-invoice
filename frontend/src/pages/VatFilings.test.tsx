@@ -285,6 +285,56 @@ it('saves tax dates entered by native date-picker input events', async () => {
   );
 });
 
+it('filters stale and unresolved reviews even after their tax metadata has been saved', async () => {
+  const item = { direction: 'received', clientName: 'Shop', fingerprint: 'v2' };
+  const reviewed = { classification: 'domestic', deduction: 'none', reviewedFingerprint: 'v2' };
+  vi.mocked(api.get).mockResolvedValueOnce({
+    profile: null, vatPayer: false, documents: [
+      { ...item, id: '1', number: 'Done', metadata: reviewed },
+      { ...item, id: '2', number: 'Stale', metadata: { ...reviewed, reviewedFingerprint: 'v1' } },
+      { ...item, id: '3', number: 'Pending', metadata: { ...reviewed, deduction: 'unknown' } },
+      { ...item, id: '4', number: 'Special', metadata: { ...reviewed, classification: 'unsupported' } },
+    ],
+  });
+  render(<MemoryRouter initialEntries={['/vat-filings?section=documents']}><VatFilings /></MemoryRouter>);
+  expect(await screen.findAllByText('Reviewed')).toHaveLength(1);
+  fireEvent.click(screen.getByRole('checkbox', { name: /Only documents needing review/ }));
+  expect(screen.queryByText(/Done ·/)).not.toBeInTheDocument();
+  expect(screen.getAllByText(/· Shop/)).toHaveLength(3);
+  fireEvent.change(screen.getByRole('searchbox'), { target: { value: 'special' } });
+  expect(screen.getAllByText(/· Shop/)).toHaveLength(1);
+});
+
+it('can resynchronize a legacy payer flag by saving the unchanged registration', async () => {
+  vi.mocked(api.get).mockResolvedValueOnce({
+    profile: { status: 'payer', frequency: 'monthly', effectiveFrom: '2026-09-01' },
+    documents: [], vatPayer: false,
+  });
+  render(<MemoryRouter initialEntries={['/vat-filings?section=profile']}><VatFilings /></MemoryRouter>);
+  fireEvent.click(await screen.findByRole('button', { name: 'Save' }));
+  await waitFor(() => expect(api.put).toHaveBeenCalledWith(
+    '/vat-filings/profile', expect.objectContaining({ status: 'payer' }),
+  ));
+});
+
+it('asks for an explicit quarterly exception and saves it only for the year after registration', async () => {
+  vi.mocked(api.get).mockResolvedValueOnce({
+    profile: { status: 'payer', frequency: 'quarterly', effectiveFrom: '2026-09-01' },
+    documents: [], vatPayer: true,
+  });
+  render(<MemoryRouter initialEntries={['/vat-filings?section=profile']}><VatFilings /></MemoryRouter>);
+  const approval = await screen.findByRole('checkbox', { name: /approved quarterly filing.*2027/ });
+  expect(approval).not.toBeChecked();
+  fireEvent.click(approval);
+  fireEvent.change(screen.getByLabelText('VAT status effective from'), { target: { value: '2026-10-01' } });
+  expect(approval).not.toBeChecked();
+  fireEvent.click(approval);
+  fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+  await waitFor(() => expect(api.put).toHaveBeenCalledWith(
+    '/vat-filings/profile', expect.objectContaining({ quarterlyApprovalYear: 2027 }),
+  ));
+});
+
 it('opens first-time setup with existing user details and an enabled confirmation action', async () => {
   vi.mocked(api.get).mockImplementation(async (endpoint) =>
     endpoint.endsWith('/workspace')

@@ -121,6 +121,18 @@ describe('Recurring Invoices Routes', () => {
   });
 
   describe('POST /recurring-invoices', () => {
+    it('includes the first scheduled day on the exact registration date, including local-midnight DATE results', async () => {
+      mockQuery.mockResolvedValueOnce({ rows: [{ id: 'client-1' }] })
+        .mockResolvedValueOnce({ rows: [{ id: 'new-ri', next_generation_date: new Date(2099, 0, 1) }] })
+        .mockResolvedValueOnce({ rows: [] });
+      const response = await request(app).post('/recurring-invoices').send({
+        clientId: 'a1b2c3d4-e5f6-7890-abcd-ef1234567890', dayOfMonth: 1, startDate: '2099-01-01',
+        items: [{ description: 'Consulting', quantity: 1, unitPrice: 100 }],
+      }).expect(201);
+      expect(mockQuery.mock.calls[1][1][8]).toBe('2099-01-01');
+      expect(response.body.nextGenerationDate).toBe('2099-01-01');
+    });
+
     it('should create a recurring template', async () => {
       // Mock client check
       mockQuery.mockResolvedValueOnce({ rows: [{ id: 'client-1' }] });
@@ -334,6 +346,14 @@ describe('Recurring Invoices Routes', () => {
   });
 
   describe('PUT /recurring-invoices/:id', () => {
+    it('reschedules before VAT changes when only the start date changes', async () => {
+      mockQuery.mockResolvedValueOnce({ rows: [{
+        day_of_month: 1, start_date: '2098-12-01', next_generation_date: '2098-12-01',
+      }] }).mockResolvedValueOnce({ rows: [] });
+      await request(app).put('/recurring-invoices/ri-1').send({ startDate: '2099-01-15' }).expect(200);
+      expect(mockQuery.mock.calls[1][1][7]).toBe('2099-02-01');
+    });
+
     it('should update a template', async () => {
       // Mock existing check
       mockQuery.mockResolvedValueOnce({

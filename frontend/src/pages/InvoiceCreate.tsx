@@ -1,3 +1,4 @@
+import { needsVatReview, payerAtTaxPoint, pragueDate } from '../utils/invoiceVat';
 import { CollapsibleVatBreakdown } from '../components/VatBreakdown';
 import { useState, useEffect } from 'react';
 import { useParams, useNavigate, useSearchParams, Link } from 'react-router-dom';
@@ -41,18 +42,22 @@ export default function InvoiceCreate() {
 
   const [formData, setFormData] = useState({
     clientId: '',
-    issueDate: new Date().toISOString().split('T')[0],
+    issueDate: pragueDate(),
     deliveryDate: '',
-    dueDate: new Date(Date.now() + 14 * 24 * 60 * 60 * 1000).toISOString().split('T')[0],
+    dueDate: pragueDate(14),
     currency: 'CZK',
     vatRate: 21,
     notes: '',
   });
 
+  const taxPoint = differentTaxDate ? formData.deliveryDate : formData.issueDate;
+  const payer = payerAtTaxPoint(user, taxPoint);
+  // Only inherited rates change with the date. Preserve explicit line choices and saved amounts.
+  const defaultRate = isEdit || duplicateId || payer ? formData.vatRate : 0;
   const {
     items, setItems, handleItemChange, addItem, removeItem,
     subtotal, vatAmount, total,
-  } = useLineItems(formData.vatRate);
+  } = useLineItems(defaultRate);
 
   useEffect(() => {
     loadData();
@@ -100,8 +105,8 @@ export default function InvoiceCreate() {
       } else if (duplicateId) {
         // Duplicate an existing invoice with fresh dates
         const paymentTerms = settings.defaultPaymentTerms ?? 14;
-        const today = new Date().toISOString().split('T')[0];
-        const dueDate = new Date(Date.now() + paymentTerms * 24 * 60 * 60 * 1000).toISOString().split('T')[0];
+        const today = pragueDate();
+        const dueDate = pragueDate(paymentTerms);
         const invoice = await api.get(`/invoices/${duplicateId}`);
         setFormData({
           clientId: invoice.clientId,
@@ -125,10 +130,10 @@ export default function InvoiceCreate() {
       } else {
         // Apply default settings for new invoices
         const paymentTerms = settings.defaultPaymentTerms ?? 14;
-        const dueDate = new Date(Date.now() + paymentTerms * 24 * 60 * 60 * 1000).toISOString().split('T')[0];
+        const dueDate = pragueDate(paymentTerms);
         setFormData(prev => ({
           ...prev,
-          vatRate: user?.vatPayer === false ? 0 : (settings.defaultVatRate ?? 21),
+          vatRate: settings.defaultVatRate ?? 21,
           dueDate,
           // Preselect the client when arriving from the contact list's new-invoice action
           clientId: preselectedClientId && clientsData.some((c: Client) => c.id === preselectedClientId)
@@ -168,13 +173,13 @@ export default function InvoiceCreate() {
     try {
       const payload = {
         ...formData,
-        deliveryDate: differentTaxDate ? formData.deliveryDate : formData.issueDate,
-        vatRate: Number(formData.vatRate),
+        deliveryDate: taxPoint,
+        vatRate: Number(defaultRate),
         items: items.map(item => ({
           ...item,
           quantity: Number(item.quantity),
           unitPrice: Number(item.unitPrice),
-          vatRate: (item.vatTreatment === 'exempt' || item.vatTreatment === 'eu_service') ? 0 : Number(item.vatRate ?? formData.vatRate),
+          vatRate: (item.vatTreatment === 'exempt' || item.vatTreatment === 'eu_service') ? 0 : Number(item.vatRate ?? defaultRate),
         })),
       };
 
@@ -359,13 +364,18 @@ export default function InvoiceCreate() {
             </div>
 
             {/* Items */}
+            {needsVatReview(user, taxPoint, items, defaultRate) && (
+              <p role="alert" className="rounded-xl bg-accent-tint p-3 text-sm text-text">
+                {t('tax.registrationReview')}
+              </p>
+            )}
             <InvoiceItemsEditor
               items={items}
               onItemChange={handleItemChange}
               onAddItem={addItem}
               onRemoveItem={removeItem}
-              vatRate={formData.vatRate}
-              showVat={user?.vatPayer !== false}
+              vatRate={defaultRate}
+              showVat={payer}
               subtotal={subtotal}
               vatAmount={vatAmount}
               total={total}
@@ -385,7 +395,7 @@ export default function InvoiceCreate() {
                   <span className="text-[13px] text-text-muted">{t('create.vat')}</span>
                   <span className="text-sm text-text tabular-nums">{formatCurrency(vatAmount)}</span>
                 </div>
-                <CollapsibleVatBreakdown items={items} defaultRate={Number(formData.vatRate)} formatCurrency={formatCurrency} />
+                <CollapsibleVatBreakdown items={items} defaultRate={Number(defaultRate)} formatCurrency={formatCurrency} />
                 <div className="flex justify-between items-baseline pt-3 border-t border-hairline">
                   <span className="text-sm font-semibold text-text">{t('create.total')}</span>
                   <span className="text-[28px] leading-tight font-bold tracking-[-0.02em] text-accent tabular-nums">
@@ -440,8 +450,8 @@ export default function InvoiceCreate() {
             payload={JSON.stringify({
               ...formData,
               ...(id ? { invoiceId: id } : {}),
-              deliveryDate: differentTaxDate ? formData.deliveryDate : formData.issueDate,
-              vatRate: Number(formData.vatRate),
+              deliveryDate: taxPoint,
+              vatRate: Number(defaultRate),
               items: items.map(item => ({ ...item, quantity: Number(item.quantity), unitPrice: Number(item.unitPrice) })),
             })}
             open={previewOpen}

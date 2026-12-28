@@ -11,6 +11,7 @@ import {
   Plus,
   MoreHorizontal,
   CreditCard,
+  Download,
   Settings,
   Receipt,
   Calculator,
@@ -36,6 +37,7 @@ export default function MobileBottomNav({ calculatorEnabled }: MobileBottomNavPr
      sheet has to follow the finger and close on a deliberate pull. Downward only
      — dragging up would leave a gap above the sheet. */
   const [dragY, setDragY] = useState(0);
+  const menuList = useRef<HTMLDivElement>(null);
   const dragStart = useRef<{ y: number; t: number } | null>(null);
 
   /* A pull past this closes outright; a shorter one still closes if it was
@@ -57,6 +59,8 @@ export default function MobileBottomNav({ calculatorEnabled }: MobileBottomNavPr
   }
 
   function handleDragStart(e: React.TouchEvent) {
+    const list = menuList.current;
+    if (list && list.scrollHeight > list.clientHeight && list.contains(e.target as Node)) return;
     dragStart.current = { y: e.touches[0].clientY, t: Date.now() };
   }
 
@@ -81,7 +85,9 @@ export default function MobileBottomNav({ calculatorEnabled }: MobileBottomNavPr
   const dragging = dragStart.current !== null;
 
   const isActive = (path: string) =>
-    location.pathname === path || (path !== '/' && location.pathname.startsWith(path));
+    location.pathname === path ||
+    (path === '/exports' && location.pathname === '/vat-filings') ||
+    (path !== '/' && location.pathname.startsWith(path));
 
   const leftTabs = [
     { path: '/', icon: LayoutDashboard, label: t('nav.dashboard') },
@@ -95,6 +101,7 @@ export default function MobileBottomNav({ calculatorEnabled }: MobileBottomNavPr
   const moreItems = [
     { path: '/expenses', icon: Receipt, label: t('nav.expenses') },
     { path: '/payments', icon: CreditCard, label: t('nav.payments') },
+    { path: '/exports', icon: Download, label: t('nav.exports') },
     ...(calculatorEnabled ? [{ path: '/calculator', icon: Calculator, label: t('nav.calculator') }] : []),
     // No Profile entry — the settings index is the single way into it on mobile
     { path: '/settings', icon: Settings, label: t('nav.settings') },
@@ -132,23 +139,21 @@ export default function MobileBottomNav({ calculatorEnabled }: MobileBottomNavPr
             style={{
               transform: `translateY(${dragY}px)`,
               transition: dragging ? 'none' : 'transform 200ms ease-out',
-              /* Without this the drag scrolls the page behind the sheet. Nothing
-                 inside the sheet scrolls, so there is no gesture to give up. */
-              touchAction: 'none',
             }}
           >
             <button
               type="button"
               onClick={closeMore}
               aria-label={t('buttons.close')}
-              className="block mx-auto mb-3 py-2 -mt-2 px-6"
+              className="touch-none block mx-auto mb-3 py-2 -mt-2 px-6"
             >
               <span className="block h-1 w-10 rounded-full bg-border-strong" />
             </button>
-            <div className="space-y-1">
+            <div ref={menuList} className="space-y-1 [@media(min-height:520px)]:touch-none max-h-[calc(100dvh-5rem-env(safe-area-inset-bottom))] overflow-y-auto overscroll-contain">
               {moreItems.map((item) => (
                 <Link
                   key={item.path}
+                  aria-current={isActive(item.path) ? 'page' : undefined}
                   to={item.path}
                   onClick={closeMore}
                   className={`flex items-center space-x-3 px-3 py-2.5 rounded-[10px] text-sm transition-colors ${

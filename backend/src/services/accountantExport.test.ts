@@ -2,10 +2,12 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { unzipSync, strFromU8 } from 'fflate';
 import { query } from '../db/init';
 import { csv, generateAccountantExport, validatePeriod } from './accountantExport';
+import { getEurCzkRate } from './cnbExchangeRate';
 import { loadInvoiceDocument } from './invoiceDocument';
 import { mixedInvoice } from '../test/fixtures/invoice';
 
 vi.mock('../db/init', () => ({ query: vi.fn() }));
+vi.mock('./cnbExchangeRate', () => ({ getEurCzkRate: vi.fn() }));
 vi.mock('./pdfGenerator', () => ({ generateInvoicePDF: vi.fn(async () => Buffer.from('%PDF-1.7 test')) }));
 vi.mock('./invoiceDocument', async importOriginal => ({ ...await importOriginal<any>(), loadInvoiceDocument: vi.fn() }));
 const period = { from: '2026-09-01', to: '2026-09-30', basis: 'issue' as const };
@@ -109,6 +111,20 @@ describe('accountant package', () => {
     vi.mocked(query).mockResolvedValueOnce(result(Array.from({ length: 501 }, (_, i) => ({ id: String(i) })))).mockResolvedValueOnce(result([]));
     await expect(generateAccountantExport('owner', period)).rejects.toThrow('500 documents');
     expect(loadInvoiceDocument).not.toHaveBeenCalled();
+  });
+  it('uses the tax-point rate in ISDOC and VAT evidence while retaining the issue rate in the accounting ledger', async () => {
+    const doc = mixedInvoice('EUR');
+    vi.mocked(loadInvoiceDocument).mockResolvedValue(doc);
+    vi.mocked(getEurCzkRate).mockResolvedValueOnce({ rate: 25.75, rateDate: '2026-08-31' });
+    vi.mocked(query).mockResolvedValueOnce(result([{ id: doc.invoice.id }])).mockResolvedValueOnce(result([]));
+    const files = unzipSync(await generateAccountantExport('owner', period));
+    expect(getEurCzkRate).toHaveBeenCalledWith('2026-08-31');
+    const xml = strFromU8(files[Object.keys(files).find(key => key.endsWith('.isdoc'))!]);
+    expect(xml).toContain('<CurrRate>25.75</CurrRate>');
+    expect(xml).toContain('<PayableRoundingAmount>0.00</PayableRoundingAmount>');
+    expect(strFromU8(files['issued-invoices.csv'])).toContain('24.321');
+    for (const name of ['issued-vat.csv', 'dph/register.csv']) expect(strFromU8(files[name])).toContain('25.75');
+    expect(strFromU8(files['dph/issues.csv'])).not.toContain('inconsistent_czk_total');
   });
   it('preserves fatal ISDOC validation for an issued EUR invoice without a rate', async () => {
     const doc = mixedInvoice('EUR');

@@ -58,6 +58,20 @@ function registration(meta: Partial<FilingMetadata> = {}) {
 }
 
 describe('2027 period selection and first return', () => {
+  it('requires explicit approval for quarterly filing only in the year after registration', () => {
+    const quarterly = { ...profile, frequency: 'quarterly' as const };
+    const check = (effectiveFrom: string, quarterlyApprovalYear?: number) =>
+      reviewFiling({
+        profile: { ...quarterly, effectiveFrom, quarterlyApprovalYear },
+        vatPayer: true, documents: [],
+      }, '2027-Q1', 'DPHDP3');
+    expect(blockers(check('2026-04-12'))).toContain('quarterly_approval');
+    expect(blockers(check('2026-04-12', 2026))).toContain('quarterly_approval');
+    expect(blockers(check('2026-04-12', 2027))).toEqual([]);
+    expect(blockers(check('2027-01-01', 2027))).toContain('registration_monthly');
+    expect(blockers(check('2025-12-31'))).toEqual([]);
+  });
+
   it('accepts 2027 months and quarters within the published range', () => {
     expect(periodBounds('2027-02').to).toBe('2027-02-28');
     expect(periodBounds('2027-Q4').to).toBe('2027-12-31');

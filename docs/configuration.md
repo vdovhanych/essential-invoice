@@ -86,7 +86,7 @@ Once configured, AI features become available:
 
 ## VAT filing configuration
 
-No additional runtime environment variables, tax-authority credentials or background jobs are required. Configure the registered individual taxpayer identity, VAT status, effective date, office/branch and filing frequency in **Settings → Exports → VAT filings → Taxpayer**. Per-document classification, receipt dates, deduction decisions and reviewed tax conversion rates are configured in that workspace. These are separate from SMTP/IMAP/AI settings. The existing company VAT-payer flag stays synchronized when this taxpayer status is saved.
+No additional runtime environment variables, tax-authority credentials or background jobs are required. Configure the registered individual taxpayer identity, VAT status, effective date, office/branch and filing frequency in **Exports → VAT filings → Taxpayer**. Per-document classification, receipt dates, deduction decisions and reviewed tax conversion rates are configured in that workspace. These are separate from SMTP/IMAP/AI settings. A saved registration controls the company VAT setting. Enter its actual effective date and verify the invoice DIČ separately in **Profile → Company details**. Future registrations take effect on their start date in Prague. Review recurring templates before then.
 
 Official XSD/code-list versions are bundled, not fetched at export time. Updating their supported period requires a reviewed application release. The existing CNB service can supply a daily EUR rate on demand. XML, personal tax identifiers and snapshots live in PostgreSQL: protect backups, restrict database access and keep request bodies/parser diagnostics out of logs. [Supported scope](vat-filings.md).
 

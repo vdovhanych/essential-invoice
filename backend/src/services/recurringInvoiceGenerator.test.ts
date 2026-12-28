@@ -195,6 +195,33 @@ describe('Recurring Invoice Generator', () => {
     expect(insertParams).toContain(2420);  // total
   });
 
+  it.each([
+    ['2027-01-14T22:30:00Z', 0, true],
+    ['2027-01-14T23:30:00Z', 0, false],
+    ['2027-01-14T23:30:00Z', 21, true],
+    ['2027-01-14T22:30:00Z', 21, false],
+  ] as const)('checks a recurring rate at Prague midnight %s, rate %d', async (time, rate, shouldSend) => {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date(time));
+    mockQuery.mockImplementation(async (sql: string) => {
+      if (sql.includes('FROM recurring_invoice_items')) return { rows: [
+        { description: 'Work', quantity: '1', unit_price: '100', unit: 'ks', vat_rate: String(rate) },
+      ] };
+      if (sql.includes('FROM users')) return { rows: [{
+        vat_payer: true, vat_filing_status: 'payer', vat_effective_from: '2027-01-15', company_dic: 'CZ9001010007',
+      }] };
+      if (sql.includes('INSERT INTO invoices')) return { rows: [{ id: 'inv-1', invoice_number: 'FV1' }] };
+      if (sql.includes('FROM clients')) return { rows: [{ primary_email: 'client@example.invalid' }] };
+      return { rows: [] };
+    });
+    const result = await generateInvoiceFromRecurring({ ...baseTemplate, auto_send: true });
+    expect(result.success).toBe(true);
+    expect(sendInvoiceEmail).toHaveBeenCalledTimes(shouldSend ? 1 : 0);
+    const insert = mockQuery.mock.calls.find(([sql]) => sql.includes('INSERT INTO invoices'))!;
+    expect(insert[1][10]).toBe(rate);
+    mockQuery.mockReset();
+  });
+
   it('should auto-send when enabled', async () => {
     const autoSendTemplate = { ...baseTemplate, auto_send: true };
 
@@ -244,12 +271,13 @@ describe('Recurring Invoice Generator', () => {
 
   it('should advance next_generation_date correctly for each month', async () => {
     const templates = [
+      { ...baseTemplate, next_generation_date: new Date(2027, 0, 1), day_of_month: 1 },
       { ...baseTemplate, next_generation_date: '2026-01-15', day_of_month: 15 },
       { ...baseTemplate, next_generation_date: '2026-12-15', day_of_month: 15 },
       { ...baseTemplate, next_generation_date: '2026-02-28', day_of_month: 28 },
     ];
 
-    const expectedNextDates = ['2026-02-15', '2027-01-15', '2026-03-28'];
+    const expectedNextDates = ['2027-02-01', '2026-02-15', '2027-01-15', '2026-03-28'];
 
     for (let i = 0; i < templates.length; i++) {
       vi.clearAllMocks();

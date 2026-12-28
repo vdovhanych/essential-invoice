@@ -1,3 +1,5 @@
+import { documentDate, vatExchangeRateOn } from './invoiceDocument';
+import { vatStatusOn } from '../utils/vatStatus';
 import { storedLogo } from '../utils/logo';
 import { summarizeStoredTax, LineItem } from '../utils/money';
 import QRCode from 'qrcode';
@@ -57,6 +59,7 @@ export interface InvoiceData {
   userIco: string;
   userDic: string;
   userVatPayer: boolean;
+  userIdentified?: boolean;
   userBankAccount: string;
   userBankCode: string;
   userLogoDataUrl: string | null;
@@ -102,10 +105,12 @@ async function getLogoDataUrl(logoData: string | null, logoMimeType: string | nu
 const BLUE = '#2563eb';
 const GRAY_BORDER = '#e5e7eb';
 
-function buildDocumentDefinition(invoice: InvoiceData, qrCodeDataUrl: string): TDocumentDefinitions {
+function buildDocumentDefinition(invoice: InvoiceData, qrCodeDataUrl: string, vatExchangeRate: number | null): TDocumentDefinitions {
   const tr = t(invoice.language).pdf;
   const lang = invoice.language;
 
+  const showSupplierDic = invoice.userVatPayer ||
+    (invoice.userIdentified && invoice.items.some(item => item.vatTreatment === 'eu_service'));
   // --- Header section ---
   const headerRight: Content = invoice.userLogoDataUrl
     ? { image: invoice.userLogoDataUrl, width: 150, alignment: 'right' as const }
@@ -114,8 +119,8 @@ function buildDocumentDefinition(invoice: InvoiceData, qrCodeDataUrl: string): T
           { text: invoice.userCompanyName || invoice.userName, bold: true, fontSize: 13, alignment: 'right' as const },
           ...(invoice.userAddress ? [{ text: invoice.userAddress, color: '#555', alignment: 'right' as const }] : []),
           ...(invoice.userIco ? [{ text: `IČO: ${invoice.userIco}`, color: '#555', alignment: 'right' as const }] : []),
-          ...(invoice.userVatPayer && invoice.userDic ? [{ text: `DIČ: ${invoice.userDic}`, color: '#555', alignment: 'right' as const }] : []),
-          ...(!invoice.userVatPayer ? [{ text: tr.nonVatPayer, color: '#555', alignment: 'right' as const }] : []),
+          ...(showSupplierDic && invoice.userDic ? [{ text: `DIČ: ${invoice.userDic}`, color: '#555', alignment: 'right' as const }] : []),
+          ...(!showSupplierDic ? [{ text: tr.nonVatPayer, color: '#555', alignment: 'right' as const }] : []),
         ],
       };
 
@@ -160,7 +165,7 @@ function buildDocumentDefinition(invoice: InvoiceData, qrCodeDataUrl: string): T
 
   const partiesSection: Content = {
     columns: [
-      buildPartyStack(tr.supplier, invoice.userCompanyName || invoice.userName, invoice.userAddress, invoice.userIco, invoice.userDic, !invoice.userVatPayer),
+      buildPartyStack(tr.supplier, invoice.userCompanyName || invoice.userName, invoice.userAddress, invoice.userIco, invoice.userDic, !showSupplierDic),
       buildPartyStack(tr.customer, invoice.clientName, invoice.clientAddress, invoice.clientIco, invoice.clientDic),
     ],
     margin: [0, 0, 0, 12],
@@ -243,12 +248,18 @@ function buildDocumentDefinition(invoice: InvoiceData, qrCodeDataUrl: string): T
   ];
 
   if (invoice.userVatPayer) {
-    for (const group of summarizeStoredTax(invoice.items, invoice.vatRate)) {
+    for (const group of summarizeStoredTax(invoice.items, invoice.vatRate, vatExchangeRate)) {
       const label = group.vatTreatment === 'standard' ? `${tr.vat} (${group.vatRate}%)` : group.vatTreatment === 'eu_service' ? tr.euService : group.vatTreatment === 'exempt' ? tr.exempt : tr.reverseCharge;
       totalsRows.push([
         { text: `${label} · ${tr.taxBase}: ${formatCurrency(group.base, invoice.currency, lang)}`, fontSize: 9 },
         { text: formatCurrency(group.vatAmount, invoice.currency, lang), alignment: 'right' as const },
       ]);
+      if (vatExchangeRate && group.vatAmount && group.vatAmountCzk !== undefined) {
+        totalsRows.push([
+          { text: tr.vat + ' (' + group.vatRate + '%) · ' + tr.vatRateCnb + ' ' + vatExchangeRate.toFixed(4), fontSize: 9 },
+          { text: formatCurrency(group.vatAmountCzk, 'CZK', lang), alignment: 'right' as const },
+        ]);
+      }
     }
   }
 
@@ -465,11 +476,13 @@ export async function generateInvoicePDF(invoiceId: string, userId: string): Pro
       u.name as user_name, u.company_name as user_company_name,
       u.company_address as user_address, u.company_ico as user_ico,
       u.company_dic as user_dic, u.vat_payer as user_vat_payer,
+      u.vat_filing_profile->>'status' as vat_filing_status,
+      u.vat_filing_profile->>'effectiveFrom' as vat_effective_from,
       u.bank_account as user_bank_account,
       u.bank_code as user_bank_code, u.language as user_language,
       u.logo_data as user_logo_data, u.logo_mime_type as user_logo_mime_type
     FROM invoices i
-    JOIN clients c ON i.client_id = c.id
+    JOIN clients c ON i.client_id = c.id AND c.user_id = i.user_id
     JOIN users u ON i.user_id = u.id
     WHERE i.id = $1 AND i.user_id = $2
   `, [invoiceId, userId]);
@@ -489,6 +502,7 @@ export async function generateInvoicePDF(invoiceId: string, userId: string): Pro
   // Get logo as data URL if exists
   const userLogoDataUrl = await getLogoDataUrl(row.user_logo_data, row.user_logo_mime_type);
 
+  const status = vatStatusOn(row, row.user_vat_payer !== false, documentDate(row.delivery_date || row.issue_date));
   const invoiceData: InvoiceData = {
     id: row.id,
     invoiceNumber: row.invoice_number,
@@ -515,7 +529,8 @@ export async function generateInvoicePDF(invoiceId: string, userId: string): Pro
     userAddress: row.user_address,
     userIco: row.user_ico,
     userDic: row.user_dic,
-    userVatPayer: row.user_vat_payer !== false, // Default to true if null
+    userVatPayer: status === 'payer',
+    userIdentified: status === 'identified',
     userBankAccount: row.user_bank_account,
     userBankCode: row.user_bank_code,
     language: row.user_language || 'cs',
@@ -544,7 +559,14 @@ export async function renderInvoicePDF(invoiceData: InvoiceData): Promise<Buffer
     qrCodeDataUrl = await generateQRCodeDataURL(invoiceData.qrPaymentData);
   }
 
-  const docDefinition = buildDocumentDefinition(invoiceData, qrCodeDataUrl);
+  // The VAT amount belongs to the tax point. The displayed grand-total
+  // equivalent uses the issue date and may legitimately use a different rate.
+  let vatExchangeRate: number | null = null;
+  const taxPoint = invoiceData.deliveryDate || invoiceData.issueDate;
+  if (invoiceData.currency === 'EUR' && invoiceData.userVatPayer && invoiceData.vatAmount && taxPoint) {
+    vatExchangeRate = await vatExchangeRateOn(taxPoint, invoiceData.issueDate, invoiceData.exchangeRate);
+  }
+  const docDefinition = buildDocumentDefinition(invoiceData, qrCodeDataUrl, vatExchangeRate);
 
   // Generate PDF buffer (pdfmake 0.3+ returns a Promise from getBuffer)
   const pdf = pdfmake.createPdf(docDefinition);

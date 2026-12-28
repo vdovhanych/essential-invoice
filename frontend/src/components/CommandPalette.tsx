@@ -3,7 +3,7 @@ import { useNavigate } from 'react-router-dom';
 import { useTranslation } from 'react-i18next';
 import { api } from '../utils/api';
 import { formatCurrency, getStatusLabel, getStatusColor, getInitials } from '../utils/format';
-import { Search, FileText, FilePlus, Users, UserPlus, Receipt, Settings, LayoutDashboard } from 'lucide-react';
+import { Search, Download, FileText, FilePlus, Users, UserPlus, Receipt, Settings, LayoutDashboard } from 'lucide-react';
 
 interface PaletteInvoice {
   id: string;
@@ -152,8 +152,9 @@ export default function CommandPalette({ open, onClose }: CommandPaletteProps) {
       Icon: typeof FileText,
       label: React.ReactNode,
       path: string
-    ): PaletteItem => ({
+    ): PaletteItem & { label: React.ReactNode } => ({
       key,
+      label,
       group: 'actions',
       run: () => go(path),
       render: (selected) => (
@@ -169,6 +170,7 @@ export default function CommandPalette({ open, onClose }: CommandPaletteProps) {
       actionRow('act-new-expense', Receipt, t('palette.newExpense'), '/expenses/new'),
       actionRow('act-contacts', Users, t('palette.goContacts'), '/clients'),
       actionRow('act-dashboard', LayoutDashboard, t('palette.goDashboard'), '/'),
+      actionRow('act-exports', Download, t('nav.exports'), '/exports'),
       actionRow('act-settings', Settings, t('palette.goSettings'), '/settings'),
     ];
 
@@ -191,20 +193,10 @@ export default function CommandPalette({ open, onClose }: CommandPaletteProps) {
     }
 
     const matchedActions = q
-      ? staticActions.filter((a) => {
-          const labels = [
-            t('palette.newInvoice'),
-            t('palette.newExpense'),
-            t('palette.goContacts'),
-            t('palette.goDashboard'),
-            t('palette.goSettings'),
-          ];
-          const idx = staticActions.indexOf(a);
-          return labels[idx].toLowerCase().includes(q);
-        })
-      : staticActions.slice(0, commandsOnly ? staticActions.length : 4);
+      ? staticActions.filter(({ label }) => typeof label === 'string' && label.toLowerCase().includes(q))
+      : commandsOnly ? staticActions : staticActions.slice(0, 4);
 
-    result.push(...(commandsOnly && !q ? staticActions : matchedActions));
+    result.push(...matchedActions);
 
     return result;
   }, [query, invoices, clients, go, t]);

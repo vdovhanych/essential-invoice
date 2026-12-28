@@ -36,6 +36,7 @@ vi.mock('lucide-react', () => ({
   Users: () => <span data-testid="users-icon" />,
   Plus: () => <span data-testid="plus-icon" />,
   MoreHorizontal: () => <span data-testid="more-icon" />,
+  Download: () => <span data-testid="download-icon" />,
   CreditCard: () => <span data-testid="creditcard-icon" />,
   Settings: () => <span data-testid="settings-icon" />,
   Receipt: () => <span data-testid="receipt-icon" />,
@@ -89,6 +90,16 @@ describe('MobileBottomNav', () => {
     // The profile is reached through the settings index, not from here
     expect(screen.queryByText('Profil')).not.toBeInTheDocument();
     expect(screen.queryByText('Kalkulačka')).not.toBeInTheDocument();
+  });
+
+  it('keeps Exports in More and active for VAT filings', () => {
+    renderNav({}, '/vat-filings');
+    fireEvent.click(screen.getByText('Více'));
+    const link = screen.getByRole('link', { name: 'Exporty' });
+    expect(link).toHaveAttribute('href', '/exports');
+    expect(link).toHaveAttribute('aria-current', 'page');
+    fireEvent.click(link);
+    expect(screen.queryByText('Exporty')).not.toBeInTheDocument();
   });
 
   it('shows the calculator link in the More sheet when enabled', () => {

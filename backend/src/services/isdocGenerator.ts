@@ -1,5 +1,6 @@
+import { vatStatusOn } from '../utils/vatStatus';
 import { roundMoney, summarizeStoredTax } from '../utils/money';
-import { documentDate, ExportError, loadInvoiceDocument } from './invoiceDocument';
+import { documentDate, ExportError, loadInvoiceDocument, vatExchangeRateOn } from './invoiceDocument';
 
 export function xmlEscape(value: unknown): string {
   return String(value ?? '').replace(/[\u0000-\u0008\u000b\u000c\u000e-\u001f\ufffe\uffff]/g, '')
@@ -19,6 +20,17 @@ function party(name: string, address: string, ico: string, dic: string) {
     ${dic ? `<PartyTaxScheme>${element('CompanyID', dic)}<TaxScheme>VAT</TaxScheme></PartyTaxScheme>` : ''}</Party>`;
 }
 
+// ISDOC has one conversion rate for all local amounts. Reconcile the
+// payable against that rate, keeping the original accounting record intact.
+export async function invoiceAtVatRate(document: Awaited<ReturnType<typeof loadInvoiceDocument>>) {
+  const { invoice: row } = document;
+  if (row.currency !== 'EUR' || !Number(row.vat_amount) || !row.delivery_date ||
+      documentDate(row.delivery_date) === documentDate(row.issue_date) ||
+      !(Number(row.exchange_rate) > 0) || !Number.isFinite(Number(row.exchange_rate))) return document;
+  const rate = await vatExchangeRateOn(row.delivery_date, row.issue_date, Number(row.exchange_rate));
+  return { ...document, invoice: { ...row, exchange_rate: rate, total_czk: roundMoney(Number(row.total) * rate) } };
+}
+
 export function buildISDOC({ invoice: row, items }: Awaited<ReturnType<typeof loadInvoiceDocument>>): string {
   const foreign = row.currency === 'EUR';
   const rate = foreign ? Number(row.exchange_rate) : 1;
@@ -31,7 +43,9 @@ export function buildISDOC({ invoice: row, items }: Awaited<ReturnType<typeof lo
   if (![subtotal, tax, total].every(Number.isFinite) || subtotal !== Number(row.subtotal) || tax !== Number(row.vat_amount) || total !== Number(row.total)) {
     throw new ExportError(`Invoice ${row.invoice_number}: stored totals do not reconcile with its lines`);
   }
-  const vatApplicable = row.user_vat_payer === true || tax > 0 || items.some(item => item.vatTreatment !== 'standard');
+  const status = vatStatusOn(row, row.user_vat_payer === true, documentDate(row.delivery_date || row.issue_date));
+  const showSupplierDic = status === 'payer' || (status === 'identified' && items.some(item => item.vatTreatment === 'eu_service'));
+  const vatApplicable = status === 'payer' || tax > 0 || items.some(item => item.vatTreatment !== 'standard');
   const applicable = (treatment: string) => vatApplicable && treatment !== 'exempt' && treatment !== 'eu_service';
   const local = (value: number) => roundMoney(value * rate);
   // Allocate conversion rounding across lines; group and document CZK totals
@@ -89,7 +103,7 @@ export function buildISDOC({ invoice: row, items }: Awaited<ReturnType<typeof lo
   <ElectronicPossibilityAgreementReference/>${row.notes ? element('Note', row.notes) : ''}
   <LocalCurrencyCode>CZK</LocalCurrencyCode>${foreign ? '<ForeignCurrencyCode>EUR</ForeignCurrencyCode>' : ''}
   ${element('CurrRate', rate)}<RefCurrRate>1</RefCurrRate>
-  <AccountingSupplierParty>${party(row.user_company_name || row.user_name, row.user_address, row.user_ico, row.user_dic)}</AccountingSupplierParty>
+  <AccountingSupplierParty>${party(row.user_company_name || row.user_name, row.user_address, row.user_ico, showSupplierDic ? row.user_dic : '')}</AccountingSupplierParty>
   <AccountingCustomerParty>${party(row.client_name, row.client_address, row.client_ico, row.client_dic)}</AccountingCustomerParty>
   <InvoiceLines>${lines}</InvoiceLines><TaxTotal>${taxGroups}${foreign ? money('TaxAmountCurr', tax) : ''}${money('TaxAmount', localTax)}</TaxTotal>
   <LegalMonetaryTotal>${pair('TaxExclusiveAmount', subtotal, localBase)}${pair('TaxInclusiveAmount', total, localTotal)}
@@ -106,5 +120,5 @@ export function buildISDOC({ invoice: row, items }: Awaited<ReturnType<typeof lo
 
 export async function generateISDOC(invoiceId: string, userId: string) {
   const document = await loadInvoiceDocument(invoiceId, userId);
-  return { xml: buildISDOC(document), invoiceNumber: document.invoice.invoice_number };
+  return { xml: buildISDOC(await invoiceAtVatRate(document)), invoiceNumber: document.invoice.invoice_number };
 }

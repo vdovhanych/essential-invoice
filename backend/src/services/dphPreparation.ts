@@ -123,7 +123,7 @@ issues.csv: Kontrola úplnosti a položky k posouzení účetní; zprávy jsou �
 Tuzemské, EU a ostatní zahraniční plnění není strukturovaně rozlišeno. Režim přijatých dokladů je unclassified (neurčený).
 Datum plnění při absenci nahrazuje datum vystavení a je označeno issue_date_fallback. Datum dříve automaticky doplněné aplikací nelze rozeznat od potvrzeného data.
 Všechny soubory používají stejný výběr dokladů jako hlavní export. Výběr podle data vystavení nemusí odpovídat období DPH; ani datum plnění nákladu neurčuje období odpočtu.
-CZK částky používají uložené kurzy EUR/CZK bez ověření jejich vhodnosti pro DPH. Základ i daň se přepočítají a zaokrouhlí na dvě desetinná místa po položkách, stejně jako v ISDOC.
+U vydaných faktur v EUR s DPH se používá kurz k DUZP, u ostatních dokladů uložený kurz. Pro podání kurzy ověřte. Základ i daň se přepočítají a zaokrouhlí na dvě desetinná místa po položkách, stejně jako v ISDOC.
 Souhrn je součtem CZK částek z evidence. Zaokrouhlení může způsobit rozdíl oproti přepočtu celkové částky dokladu; nejde o zaokrouhlení daňového přiznání.
 Při chybějícím kurzu či neplatných částkách zůstává doklad v evidenci, CZK částky jsou prázdné a souhrn je incomplete (neúplný), s počtem vynechaných skupin. Prázdná částka není nula.
 complete znamená pouze úplný přepočet zahrnutých skupin, nikoli úplné nebo správné podání DPH. Chybějící DIČ nemusí být u každého dokladu chybou.
@@ -139,7 +139,7 @@ Received amounts are recorded VAT only, not confirmed deductions. No deduction c
 Domestic, EU and other foreign transactions are not structurally classified. Received-document treatment is unclassified.
 Missing tax-point dates fall back to issue dates (issue_date_fallback). Dates previously auto-filled by the app cannot be distinguished from confirmed dates.
 All files use the main export's document selection. Issue-date selection may not match the VAT period; an expense tax-point date does not determine its deduction claim period either.
-CZK amounts use stored EUR/CZK rates without checking their suitability for VAT. Bases and taxes are converted and rounded to two decimals per line, matching ISDOC.
+Taxed EUR sales use the tax-point rate. Other documents use stored rates. Verify the rates before filing. Bases and taxes are converted and rounded to two decimals per line, matching ISDOC.
 Summary amounts sum the CZK register amounts. Rounding may differ from conversion of the document grand total; this is not tax-return rounding.
 Missing rates or invalid amounts retain the document in the register with blank CZK amounts. Summaries are marked incomplete and count excluded groups. Blank does not mean zero.
 complete only means all included groups were converted, not that a VAT filing is complete or correct. Missing VAT IDs are not necessarily errors.

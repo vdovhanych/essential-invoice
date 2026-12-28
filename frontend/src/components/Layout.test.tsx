@@ -36,6 +36,7 @@ vi.mock('lucide-react', () => {
     LayoutDashboard: icon('dashboard'),
     FileText: icon('filetext'),
     Users: icon('users'),
+    Download: icon('download'),
     CreditCard: icon('creditcard'),
     Settings: icon('settings'),
     LogOut: icon('logout'),
@@ -51,9 +52,9 @@ vi.mock('lucide-react', () => {
   };
 });
 
-function renderLayout() {
+function renderLayout(path = '/') {
   return render(
-    <MemoryRouter initialEntries={['/']}>
+    <MemoryRouter initialEntries={[path]}>
       <Layout />
     </MemoryRouter>
   );
@@ -68,6 +69,14 @@ describe('Layout', () => {
       if (url === '/dashboard') return Promise.resolve({ unmatchedPayments: 3 });
       return Promise.reject(new Error(`unexpected ${url}`));
     });
+  });
+
+  it.each(['/exports', '/vat-filings'])('keeps Exports active at %s', async (path) => {
+    renderLayout(path);
+    const link = await screen.findByRole('link', { name: 'Exporty' });
+    expect(link).toHaveAttribute('href', '/exports');
+    expect(link).toHaveAttribute('aria-current', 'page');
+    expect(screen.getByText('Nastavení').closest('a')).not.toHaveAttribute('aria-current');
   });
 
   it('renders the user in the sidebar footer with initials', async () => {
