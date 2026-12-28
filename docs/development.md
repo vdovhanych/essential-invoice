@@ -125,7 +125,7 @@ is disabled, and the recurring template has both `active=false` and `auto_send=f
 The regular app can still access external services if you configure or invoke them.
 
 Lifecycle dates are relative to `--date`. Tax scenarios deliberately stay in **2026-08**,
-within the implementation's supported reporting year, so their history does not expire
+within the supported reporting years, so their history does not expire
 when the development clock moves. Their taxpayer/document review fingerprints and
 original DPHDP3/DPHKH1/DPHSHV versions are computed from the actual stored data and
 validated against bundled XSDs; identified persons have only DPHDP3/DPHSHV. No EPO
@@ -266,7 +266,7 @@ When contributing code changes, **always update the documentation** to reflect y
 
 ## VAT filing verification
 
-The filing implementation is deliberately limited to reviewed 2026 cases; [VAT filings](vat-filings.md) records the supported matrix, official structures, rounding and correction limitations. Tests never submit returns or use live taxpayer identities. `vatFiling.test.ts` validates representative XML with the bundled official XSDs, offline. The manifest beside them records original source URLs, versions and SHA-256 checksums; update fixtures and period applicability together when upgrading structures or rules.
+The filing implementation is deliberately limited to reviewed 2026–2027 cases; [VAT filings](vat-filings.md) records the supported matrix, official structures, rounding and correction limitations. Tests never submit returns or use live taxpayer identities. `vatFiling.test.ts` and `vatRegistration.test.ts` validate representative XML with the bundled official XSDs, offline. The manifest beside them records original source URLs, versions and SHA-256 checksums; update fixtures and period applicability together when upgrading structures or rules.
 
 Run the normal complete suites and frontend build from the commands above. The real PostgreSQL migration test is opt-in because it removes filing columns/tables to reconstruct a legacy schema. Use a **fresh, disposable** database named `essential_vat_test` on localhost only. Never point it at application data. For example:
 

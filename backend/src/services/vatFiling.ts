@@ -1,5 +1,12 @@
 import { validCzechVatId, validEuServiceVatId } from '../utils/filingVatId';
 import { roundMoney } from '../utils/money';
+import {
+  claimsVat,
+  filingAmounts,
+  validBusinessPercent,
+  validRegistrationClaim,
+} from './vatDeduction';
+import manifest from './vatSchemas/manifest.json';
 import lists from './vatSchemas/codeLists.json';
 import type {
   FilingDocument,
@@ -8,16 +15,17 @@ import type {
   FilingReview,
   FilingSnapshot,
   FilingType,
-  StatementRow,
 } from './vatFilingTypes';
 
-export const schemas = {
-  DPHDP3: '03.01.03',
-  DPHKH1: '03.01.14',
-  DPHSHV: '02.01.04',
-} as const;
+export const schemas = manifest.exportStructures.versions;
+export const supportedPeriods = manifest.supportedPeriods;
 export function periodBounds(period: string) {
-  if (!/^2026-(0[1-9]|1[0-2]|Q[1-4])$/.test(period)) throw new Error('period');
+  if (
+    !/^\d{4}-(0[1-9]|1[0-2]|Q[1-4])$/.test(period) ||
+    period.slice(0, 4) < supportedPeriods.from.slice(0, 4) ||
+    period.slice(0, 4) > supportedPeriods.to.slice(0, 4)
+  )
+    throw new Error('period');
   const year = Number(period.slice(0, 4));
   const quarter = period[5] === 'Q';
   const month = quarter
@@ -50,17 +58,23 @@ function needsOverdueDeductionReview(
 ): boolean {
   const m = d.metadata;
   if (
-    d.direction !== 'received' || m?.classification !== 'domestic' ||
-    m.deduction !== 'full' || !m.claimPeriod || !validDate(d.dueDate)
-  ) return false;
+    d.direction !== 'received' ||
+    m?.classification !== 'domestic' ||
+    !claimsVat(m) ||
+    !m.claimPeriod ||
+    !validDate(d.dueDate)
+  )
+    return false;
   try {
-    if (periodBounds(m.claimPeriod).to >= b.from) return false;
+    if (periodBounds(m.claimPeriod).from > b.to) return false;
   } catch {
     return false;
   }
   // §74b applies to supplier-charged VAT, not self-assessed reverse charge.
   const deadline = new Date(`${d.dueDate}T00:00:00Z`);
-  deadline.setUTCMonth(deadline.getUTCMonth() + 7, 0);
+  // The shorter §74b deadline depends on supply date, not the claim year.
+  const months = m.taxPoint >= '2027-01-01' ? 3 : 6;
+  deadline.setUTCMonth(deadline.getUTCMonth() + months + 1, 0);
   // Quarterly payers can settle until the end of the quarter containing the cutoff.
   if (b.quarter)
     deadline.setUTCMonth(Math.floor(deadline.getUTCMonth() / 3) * 3 + 3, 0);
@@ -73,13 +87,6 @@ function needsOverdueDeductionReview(
 }
 const add = (a: number, b: number) => roundMoney(a + b);
 const sum = (values: number[]) => values.reduce(add, 0);
-const EU = new Set(
-  lists.zeme.rows
-    .filter(
-      (r) => r.d_pocpl_eu && (!r.d_ukopl_eu || r.d_ukopl_eu > '2026-12-31'),
-    )
-    .map((r) => r.kod2),
-);
 export function reviewFiling(
   snapshot: FilingSnapshot,
   period: string,
@@ -128,8 +135,24 @@ export function reviewFiling(
     b.quarter !== (p.frequency === 'quarterly')
   )
     issue('frequency');
-  if (!validDate(p.effectiveFrom) || p.effectiveFrom > b.from)
-    issue('registration_period');
+  if (!validDate(p.effectiveFrom) || p.effectiveFrom > b.to) {
+    result.reason = 'registration_period';
+    issue(result.reason);
+    return result;
+  }
+  const firstReturn = p.status === 'payer' && inPeriod(p.effectiveFrom, b);
+  if (
+    p.status === 'payer' &&
+    b.quarter &&
+    p.effectiveFrom?.startsWith(String(b.year))
+  )
+    issue('registration_monthly');
+  const active = {
+    from: p.effectiveFrom > b.from ? p.effectiveFrom : b.from,
+    to: b.to,
+  };
+  if (type === 'DPHDP3' && active.from > b.from) result.partialPeriod = active;
+  if (firstReturn) issue('first_return', undefined, undefined, 'warning');
   if (p.status !== 'nonpayer') {
     if (!czVat(p.vatId || '') || !/^CZ\d{9,10}$/.test(p.vatId || ''))
       issue('identity', undefined, 'vatId');
@@ -154,7 +177,7 @@ export function reviewFiling(
       !lists.okec.rows.some(
         (r) =>
           r.c_nace === p.activityCode &&
-          r.d_pocpl <= b.from &&
+          r.d_pocpl <= active.from &&
           (!r.d_ukopl || r.d_ukopl >= b.to),
       )
     )
@@ -217,9 +240,8 @@ export function reviewFiling(
   };
   for (const d of snapshot.documents) {
     const m = d.metadata;
-    const approximate = validDate(m?.taxPoint)
-      ? m.taxPoint
-      : d.deliveryDate || d.issueDate;
+    const sourceDate = d.deliveryDate || d.issueDate;
+    const approximate = validDate(m?.taxPoint) ? m.taxPoint : sourceDate;
     // Unknown older records remain in the queue until explicitly classified; no silent omission.
     const unresolved = !m || m.reviewedFingerprint !== d.fingerprint;
     const claimSelected =
@@ -232,26 +254,84 @@ export function reviewFiling(
           return false;
         }
       })();
-    const taxSelected = inPeriod(approximate, b);
-    const paymentDates = d.direction === 'issued'
-      ? [
-          ...(d.paidAt ? [d.paidAt] : []),
-          ...(d.payments || []).filter((payment) => payment.amount > 0).map((payment) => payment.date),
-        ]
-      : [];
-    const advanceDates = paymentDates.filter((date) => !validDate(date) || date < approximate);
+    const received = d.direction === 'received';
+    const beforeRegistration = approximate < p.effectiveFrom;
+    const priorSale =
+      firstReturn &&
+      !received &&
+      beforeRegistration &&
+      approximate >= `${b.year}-01-01`;
+    const registrationSelected =
+      firstReturn && received && !!m?.registrationClaim;
+    const useDate = m?.assetUseDate;
+    const assetSelected =
+      received &&
+      !!m?.assetKind &&
+      validDate(useDate) &&
+      (inPeriod(useDate, active) ||
+        (registrationSelected && useDate < p.effectiveFrom));
+    const taxSelected = inPeriod(approximate, active);
+    const paymentDates =
+      d.direction === 'issued'
+        ? [
+            ...(d.paidAt ? [d.paidAt] : []),
+            ...(d.payments || [])
+              .filter((payment) => payment.amount > 0)
+              .map((payment) => payment.date),
+          ]
+        : [];
+    const advanceDates = paymentDates.filter(
+      (date) => !validDate(date) || date < approximate,
+    );
     // Advances are unsupported, but must block the receipt period even when
     // the supply belongs to a later month/quarter. Unknown dates need review.
-    const advanceSelected = advanceDates.some((date) => !validDate(date) || inPeriod(date, b));
+    const advanceSelected = advanceDates.some(
+      (date) =>
+        !validDate(date) ||
+        inPeriod(date, active) ||
+        (firstReturn && date >= `${b.year}-01-01` && date < p.effectiveFrom),
+    );
+    // A changed supply date can move a previously reviewed document across
+    // the registration boundary. Check both dates until it is reviewed again.
+    const reviewFrom =
+      firstReturn && !received ? `${b.year}-01-01` : p.effectiveFrom;
     const backlog =
       unresolved &&
-      approximate <= b.to &&
-      approximate >= (p.effectiveFrom || '2026-01-01');
+      [sourceDate, approximate].some(
+        (date) => date >= reviewFrom && date <= b.to,
+      );
+    if (
+      received &&
+      m?.deduction === 'partial' &&
+      (claimSelected ||
+        (b.to.endsWith('-12-31') && m.claimPeriod?.startsWith(`${b.year}-`)))
+    )
+      issue('proportion_review', d, undefined, 'warning');
     const overdueDeduction = needsOverdueDeductionReview(d, b);
-    if (!taxSelected && !claimSelected && !backlog && !overdueDeduction && !advanceSelected)
+    if (
+      !taxSelected &&
+      !claimSelected &&
+      !backlog &&
+      !overdueDeduction &&
+      !advanceSelected &&
+      !priorSale &&
+      !registrationSelected &&
+      !assetSelected
+    ) {
+      if (
+        firstReturn &&
+        received &&
+        beforeRegistration &&
+        d.tax > 0 &&
+        approximate >= `${b.year - 1}${p.effectiveFrom.slice(4)}` &&
+        (unresolved || m?.deduction !== 'none')
+      )
+        issue('registration_candidate', d, undefined, 'warning');
       continue;
+    }
     if (d.direction === 'issued' && d.status === 'draft') {
-      if (taxSelected || advanceSelected) issue('draft_excluded', d, undefined, 'warning');
+      if (taxSelected || advanceSelected || priorSale)
+        issue('draft_excluded', d, undefined, 'warning');
       continue;
     }
     result.documents.push(d);
@@ -272,14 +352,50 @@ export function reviewFiling(
       issue('special_document', d);
       continue;
     }
-    if (!validDate(m.taxPoint) || m.taxPoint < p.effectiveFrom) {
+    if (
+      !validDate(m.taxPoint) ||
+      (beforeRegistration && !priorSale && !m.registrationClaim)
+    ) {
       issue('tax_point', d, 'taxPoint');
+      continue;
+    }
+    if (
+      m.registrationClaim &&
+      (!received ||
+        p.status !== 'payer' ||
+        !validRegistrationClaim(m, p.effectiveFrom) ||
+        d.tax <= 0)
+    ) {
+      issue('registration_claim', d);
+      continue;
+    }
+    if (
+      m.assetKind &&
+      (!received ||
+        !claimsVat(m) ||
+        !['movable', 'immovable', 'car'].includes(m.assetKind) ||
+        !validDate(useDate) ||
+        useDate < m.taxPoint ||
+        (m.assetKind === 'car' && m.classification !== 'domestic'))
+    ) {
+      issue('asset_details', d);
       continue;
     }
     if (advanceDates.length > 0) issue('advance_payment', d);
     if (overdueDeduction) issue('unpaid_adjustment', d);
     const cls = m.classification;
-    const received = d.direction === 'received';
+    if (
+      priorSale &&
+      (cls !== 'nonpayer_domestic' ||
+        d.tax !== 0 ||
+        d.lines.some(
+          (l) =>
+            l.treatment === 'eu_service' || l.treatment === 'reverse_charge',
+        ))
+    ) {
+      issue('prior_sale', d);
+      continue;
+    }
     if (
       ![
         'domestic',
@@ -295,7 +411,13 @@ export function reviewFiling(
       issue('counterparty', d);
     if (cls === 'eu_service') {
       if (
-        !EU.has(m.country) ||
+        !lists.zeme.rows.some(
+          (r) =>
+            r.kod2 === m.country &&
+            r.d_pocpl_eu &&
+            r.d_pocpl_eu <= m.taxPoint &&
+            (!r.d_ukopl_eu || r.d_ukopl_eu >= m.taxPoint),
+        ) ||
         m.country === 'CZ' ||
         m.counterpartyType !== 'business' ||
         !validEuServiceVatId(m.country, m.vatId || '')
@@ -305,11 +427,11 @@ export function reviewFiling(
       if (!received && d.lines.some((l) => l.treatment !== 'eu_service'))
         issue('eu_line_treatment', d);
     } else if (m.country !== 'CZ') issue('domestic_country', d);
-    if (cls === 'nonpayer_domestic') {
+    if (cls === 'nonpayer_domestic' && !priorSale) {
       if (
         p.status === 'payer' ||
         (!received && d.tax !== 0) ||
-        m.deduction === 'full' ||
+        claimsVat(m) ||
         m.deductibleTax > 0
       )
         issue('nonpayer_tax', d);
@@ -375,6 +497,14 @@ export function reviewFiling(
       add(d.base, d.tax) !== d.total
     )
       issue('totals_mismatch', d);
+    if (priorSale) {
+      // §79(7): pre-registration domestic sales in the same year cancel out
+      // of the §76 coefficient and never enter the control statement.
+      const value = sum(d.buckets.map((v) => roundMoney(v.base * rate)));
+      row(50, value, 0, d.id);
+      row(51, value, 0, d.id);
+      continue;
+    }
     if (
       d.buckets.some((v) => v.base > 0 && ![12, 21].includes(v.rate)) &&
       cls !== 'eu_service'
@@ -388,9 +518,14 @@ export function reviewFiling(
       issue('eu_rate', d);
     if (received) {
       if (!validDate(m.receivedDate)) issue('receipt_date', d);
-      if (!['full', 'none'].includes(m.deduction))
+      if (
+        (!claimsVat(m) && m.deduction !== 'none') ||
+        (m.deduction === 'partial' && !validBusinessPercent(m.businessPercent))
+      ) {
         issue('deduction_decision', d);
-      if (m.deduction === 'full') {
+        continue;
+      }
+      if (claimsVat(m)) {
         if (p.status !== 'payer') issue('deduction_status', d);
         try {
           const c = periodBounds(m.claimPeriod);
@@ -398,7 +533,15 @@ export function reviewFiling(
             c.quarter !== (p.frequency === 'quarterly') ||
             c.to < m.receivedDate ||
             c.to < m.taxPoint ||
-            m.taxPoint.slice(0, 4) !== '2026'
+            c.to < p.effectiveFrom ||
+            (!m.registrationClaim && m.taxPoint < supportedPeriods.from) ||
+            (!m.registrationClaim &&
+              m.deduction === 'partial' &&
+              c.year >
+                Math.max(
+                  Number(m.taxPoint.slice(0, 4)),
+                  Number(m.receivedDate.slice(0, 4)),
+                ))
           )
             issue('claim_period', d);
         } catch {
@@ -421,34 +564,34 @@ export function reviewFiling(
       } else if (m.deductibleTax !== 0 || m.claimPeriod)
         issue('no_deduction', d);
     }
-    const assessed = sum(
-      d.buckets.map((v) =>
-        cls === 'domestic'
-          ? roundMoney(v.tax * rate)
-          : roundMoney((roundMoney(v.base * rate) * v.rate) / 100),
-      ),
-    );
-    if (
-      received &&
-      m.deduction === 'full' &&
-      (!Number.isFinite(m.deductibleTax) ||
-        roundMoney(m.deductibleTax) !== assessed)
-    )
-      issue('deductible_amount', d);
+    const { amounts, deductibleTax } = filingAmounts(d.buckets, m, rate);
+    if (received && claimsVat(m)) {
+      if (
+        !Number.isFinite(m.deductibleTax) ||
+        roundMoney(m.deductibleTax) !== deductibleTax
+      )
+        issue('deductible_amount', d);
+      if (
+        m.assetKind === 'car' &&
+        useDate! < '2027-01-01' &&
+        sum(amounts.map((a) => a.tax)) > 420000
+      )
+        issue('vehicle_limit', d);
+      if (registrationSelected) {
+        if (!czVat(m.vatId) && roundMoney(d.total * rate) > 10000)
+          issue('cz_vat_required', d);
+        row(45, 0, deductibleTax, d.id);
+      }
+    }
     const attrs: Record<string, string | number> = {};
-    for (const bucket of d.buckets) {
-      const base = roundMoney(bucket.base * rate);
-      const tax =
-        cls === 'domestic'
-          ? roundMoney(bucket.tax * rate)
-          : roundMoney((base * bucket.rate) / 100);
-      const low = bucket.rate === 12;
+    for (const { base, tax, inputBase, inputTax, rate: vatRate } of amounts) {
+      const low = vatRate === 12;
       const suffix = low ? '2' : '1';
-      attrs[`zakl_dane${suffix}`] = add(
-        Number(attrs[`zakl_dane${suffix}`] || 0),
-        base,
-      );
-      attrs[`dan${suffix}`] = add(Number(attrs[`dan${suffix}`] || 0), tax);
+      // B2/B3 report the business share. A2/B1 report the full liability.
+      const domesticInput = received && cls === 'domestic';
+      attrs[`zakl_dane${suffix}`] = domesticInput ? inputBase : base;
+      attrs[`dan${suffix}`] = domesticInput ? inputTax : tax;
+      if (assetSelected) row(47, inputBase, inputTax, d.id);
       if (!received && taxSelected) {
         if (cls === 'domestic') row(low ? 2 : 1, base, tax, d.id);
         if (cls === 'domestic_reverse_charge') row(25, base, 0, d.id);
@@ -459,11 +602,11 @@ export function reviewFiling(
         if (taxSelected && cls === 'eu_service') row(5, base, tax, d.id);
         if (taxSelected && cls === 'domestic_reverse_charge')
           row(low ? 11 : 10, base, tax, d.id);
-        if (claimSelected && m.deduction === 'full')
+        if (claimSelected && claimsVat(m) && !m.registrationClaim)
           row(
             cls === 'domestic' ? (low ? 41 : 40) : low ? 44 : 43,
-            base,
-            tax,
+            inputBase,
+            inputTax,
             d.id,
           );
       }
@@ -474,7 +617,7 @@ export function reviewFiling(
     if (
       cls === 'domestic' &&
       ((!received && taxSelected) ||
-        (received && claimSelected && m.deduction === 'full'))
+        (received && claimSelected && claimsVat(m) && !m.registrationClaim))
     ) {
       const detailed =
         roundMoney(d.total * rate) > 10000 &&
@@ -496,7 +639,9 @@ export function reviewFiling(
               ...dd,
               [received ? 'dic_dod' : 'dic_odb']: m.vatId.slice(2),
               zdph_44: 'N',
-              ...(received ? { pomer: 'N' } : { kod_rezim_pl: '0' }),
+              ...(received
+                ? { pomer: m.deduction === 'partial' ? 'A' : 'N' }
+                : { kod_rezim_pl: '0' }),
             }
           : attrs,
         d.id,
@@ -572,17 +717,23 @@ export function reviewFiling(
     r.base = Math.round(r.base);
     r.tax = Math.round(r.tax);
   }
-  const output = sum([1, 2, 5, 10, 11].map((n) => result.rows[n]?.tax || 0));
-  const deduction = sum([40, 41, 43, 44].map((n) => result.rows[n]?.tax || 0));
-  const contributors = Object.values(result.rows).flatMap((r) => r.documents);
-  for (const [n, tax] of [
-    [46, deduction],
-    [62, output],
-    [63, deduction],
-    [64, Math.max(0, output - deduction)],
-    [65, Math.max(0, deduction - output)],
-  ])
+  const outputRows = [1, 2, 5, 10, 11];
+  const deductionRows = [40, 41, 43, 44, 45];
+  const netRows = [...outputRows, ...deductionRows];
+  const totalTax = (rows: number[]) =>
+    sum(rows.map((n) => result.rows[n]?.tax || 0));
+  const output = totalTax(outputRows);
+  const deduction = totalTax(deductionRows);
+  for (const [n, tax, rows] of [
+    [46, deduction, deductionRows],
+    [62, output, outputRows],
+    [63, deduction, deductionRows],
+    [64, Math.max(0, output - deduction), netRows],
+    [65, Math.max(0, deduction - output), netRows],
+  ] as const) {
+    const contributors = rows.flatMap((id) => result.rows[id]?.documents || []);
     result.rows[n] = { base: 0, tax, documents: [...new Set(contributors)] };
+  }
   const check = (
     code: string,
     expected: number,

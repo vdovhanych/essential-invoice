@@ -4,7 +4,17 @@ import { Router } from 'express';
 import { pool, query } from '../db/init';
 import type { AuthRequest } from '../middleware/auth';
 import { loadFilingSnapshot, fingerprint } from '../services/vatFilingData';
-import { periodBounds, reviewFiling, validDate } from '../services/vatFiling';
+import {
+  claimsVat,
+  filingAmounts,
+  validBusinessPercent,
+} from '../services/vatDeduction';
+import {
+  periodBounds,
+  reviewFiling,
+  supportedPeriods,
+  validDate,
+} from '../services/vatFiling';
 import { generateFilingXml, validateFilingXml } from '../services/vatFilingXml';
 import { filingTypes, type FilingType } from '../services/vatFilingTypes';
 import codeLists from '../services/vatSchemas/codeLists.json';
@@ -75,7 +85,8 @@ vatFilingRouter.get('/code-lists', (_req, res) =>
     countries: codeLists.zeme.rows,
     activities: codeLists.okec.rows.filter(
       (r) =>
-        r.d_pocpl <= '2026-12-31' && (!r.d_ukopl || r.d_ukopl >= '2026-01-01'),
+        r.d_pocpl <= supportedPeriods.to &&
+        (!r.d_ukopl || r.d_ukopl >= supportedPeriods.from),
     ),
   }),
 );
@@ -162,6 +173,28 @@ vatFilingRouter.put(
       )
     )
       return res.status(400).json({ error: 'metadata_invalid' });
+    if (
+      (m.deduction === 'partial' &&
+        (direction !== 'received' ||
+          !validBusinessPercent(m.businessPercent))) ||
+      (m.deduction !== 'partial' && m.businessPercent !== undefined) ||
+      (m.assetKind !== undefined &&
+        (direction !== 'received' ||
+          !claimsVat(m) ||
+          !['movable', 'immovable', 'car'].includes(m.assetKind) ||
+          !validDate(m.assetUseDate))) ||
+      (m.assetKind === undefined && m.assetUseDate !== undefined) ||
+      (m.registrationClaim !== undefined &&
+        (direction !== 'received' ||
+          !claimsVat(m) ||
+          m.classification !== 'domestic' ||
+          !['property', 'investment'].includes(m.registrationClaim) ||
+          (m.registrationClaim === 'investment' && !m.assetKind) ||
+          !validDate(m.registrationDate) ||
+          m.claimPeriod !== m.registrationDate.slice(0, 7))) ||
+      (m.registrationClaim === undefined && m.registrationDate !== undefined)
+    )
+      return res.status(400).json({ error: 'metadata_invalid' });
     if (m.claimPeriod) {
       try {
         periodBounds(m.claimPeriod);
@@ -191,6 +224,12 @@ vatFilingRouter.put(
         );
         if (!d) return null;
         if (m.fingerprint !== d.fingerprint) return false;
+        if (
+          m.registrationClaim &&
+          (snapshot.profile?.status !== 'payer' ||
+            snapshot.profile.effectiveFrom !== m.registrationDate)
+        )
+          return 'registration_changed';
         if (buckets) {
           const totals = expenseVatTotals(buckets);
           if (
@@ -216,10 +255,19 @@ vatFilingRouter.put(
             'documentKind',
             'deduction',
             'deductibleTax',
+            'businessPercent',
+            'registrationClaim',
+            'registrationDate',
+            'assetKind',
+            'assetUseDate',
             'exchangeRate',
             'exchangeRateSource',
           ].map((k) => [k, m[k]]),
         );
+        if (m.deduction === 'partial' || m.registrationClaim || m.assetKind) {
+          const rate = d.currency === 'EUR' ? m.exchangeRate : 1;
+          clean.deductibleTax = filingAmounts(d.buckets, m, rate).deductibleTax;
+        }
         clean.reviewedFingerprint = d.fingerprint;
         await db.query(
           `UPDATE ${table} SET vat_filing = $1 WHERE id = $2 AND user_id = $3`,
@@ -227,6 +275,8 @@ vatFilingRouter.put(
         );
         return clean;
       });
+      if (saved === 'registration_changed')
+        return res.status(409).json({ error: 'review_changed' });
       if (saved === 'breakdown_totals')
         return res.status(422).json({ error: 'breakdown_totals' });
       if (saved === null) return res.status(404).json({ error: 'not_found' });

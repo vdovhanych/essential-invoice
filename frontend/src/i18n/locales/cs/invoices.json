@@ -385,7 +385,7 @@
     "error": "Export se nezdařil",
     "isdoc": "Stáhnout ISDOC",
     "vatDescription": "Přiznání k DPH, kontrolní a souhrnné hlášení.",
-    "vatHint": "Zkontrolujte doklady, uložte verzi XML a importujte ji do EPO. Podporovaná období: 2026.",
+    "vatHint": "Zkontrolujte doklady, uložte verzi XML a importujte ji do EPO. Podporovaná období: 2026–2027.",
     "openVat": "Otevřít podání DPH",
     "contents": "Obsah balíčku",
     "invoiceFiles": "Faktury PDF a ISDOC",

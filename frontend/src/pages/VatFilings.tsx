@@ -2,6 +2,7 @@ import {
   blankFilingProfile as blankProfile,
   prefillFilingProfile,
   defaultFilingPeriod,
+  initialFilingPeriod,
   filingPeriods,
 } from '../utils/vatFilingForm';
 import { useAuth } from '../context/AuthContext';
@@ -10,7 +11,7 @@ import { Link, useSearchParams } from 'react-router-dom';
 import { useTranslation } from 'react-i18next';
 import { toast } from 'sonner';
 import { api } from '../utils/api';
-import { formatCurrency, formatDateTime } from '../utils/format';
+import { formatCurrency, formatDate, formatDateTime } from '../utils/format';
 import { SettingsGroup, SettingsRow } from '../components/SettingsList';
 import StickySaveBar from '../components/StickySaveBar';
 import ExpenseVatEditor from '../components/ExpenseVatEditor';
@@ -107,6 +108,19 @@ export default function VatFilings() {
   const selected = workspace?.documents.find(
     (d) => d.id === params.get('document'),
   );
+  const effective = workspace?.profile?.effectiveFrom;
+  const beforeRegistration =
+    workspace?.profile?.status === 'payer' &&
+    effective &&
+    metadata.taxPoint &&
+    metadata.taxPoint < effective;
+  const claiming =
+    selected?.direction === 'received' &&
+    (metadata.deduction === 'full' || metadata.deduction === 'partial');
+  const atRegistration =
+    claiming && beforeRegistration && metadata.classification === 'domestic';
+  const automatic =
+    atRegistration || metadata.deduction === 'partial' || !!metadata.assetKind;
   const dirty =
     section === 'profile' &&
     (!workspace?.profile ||
@@ -134,7 +148,7 @@ export default function VatFilings() {
     setVersions(history);
     setLists(codes);
     if (!periodInitialized.current) {
-      setPeriod(defaultFilingPeriod(data.profile?.frequency));
+      setPeriod(initialFilingPeriod(data.profile));
       periodInitialized.current = true;
     }
   }
@@ -150,10 +164,14 @@ export default function VatFilings() {
         taxPoint: selected.deliveryDate || selected.issueDate,
         vatId: selected.clientVatId,
         ...selected.metadata,
+        ...(selected.metadata?.registrationDate !== effective && {
+          registrationClaim: undefined,
+          registrationDate: undefined,
+        }),
       });
       setBuckets(selected.buckets);
     }
-  }, [selected]);
+  }, [selected, effective]);
   async function action(work: () => Promise<void>) {
     if (actionPending.current) return;
     actionPending.current = true;
@@ -205,7 +223,7 @@ export default function VatFilings() {
         type={inputType}
         maxLength={150}
         step={inputType === 'number' ? '0.0001' : undefined}
-        value={metadata[name]}
+        value={metadata[name] ?? ''}
         onInput={
           inputType === 'date'
             ? (e) => {
@@ -229,15 +247,22 @@ export default function VatFilings() {
       {t(`fields.${name}`)}
       <select
         className="input mt-1 min-w-0"
-        value={metadata[name]}
+        value={metadata[name] ?? ''}
         onChange={(e) => {
           const value = e.target.value;
           setMetadata((previous) => ({
             ...previous,
             [name]: value,
-            ...(name === 'deduction' && value === 'none'
-              ? { deductibleTax: 0, claimPeriod: '' }
-              : {}),
+            ...(name === 'deduction' &&
+              value !== 'partial' && { businessPercent: undefined }),
+            ...(name === 'deduction' &&
+              (value === 'none' || value === 'unknown') && {
+                deductibleTax: 0,
+                claimPeriod: '',
+                assetKind: undefined,
+                assetUseDate: undefined,
+                registrationClaim: undefined,
+              }),
           }));
         }}
       >
@@ -267,6 +292,14 @@ export default function VatFilings() {
   const showReview = (r: FilingReview) => (
     <div className="space-y-4">
       <p className="text-sm text-text-muted">{t(`reasons.${r.reason}`)}</p>
+      {r.partialPeriod && (
+        <p className="text-sm font-medium tabular-nums">
+          {t('partialPeriod', {
+            from: formatDate(`${r.partialPeriod.from}T00:00:00`),
+            to: formatDate(`${r.partialPeriod.to}T00:00:00`),
+          })}
+        </p>
+      )}
       <ul className="space-y-2" aria-label={t('validation')}>
         {r.issues.map((issue, index) => (
           <li
@@ -304,7 +337,14 @@ export default function VatFilings() {
             {r.type === 'DPHDP3'
               ? Object.entries(r.rows).map(([n, row]) => (
                   <tr key={n} className="border-t border-border">
-                    <th className="p-2 text-left">{n}</th>
+                    <th className="p-2 text-left">
+                      {n}
+                      {['45', '47', '50', '51'].includes(n) && (
+                        <span className="block font-normal text-text-muted">
+                          {t(`rows.${n}`)}
+                        </span>
+                      )}
+                    </th>
                     <td className="p-2 whitespace-nowrap">
                       {formatCurrency(row.base)}
                     </td>
@@ -405,8 +445,11 @@ export default function VatFilings() {
               await api.put(`${endpoint}/profile`, profile);
               await load();
               await refreshUser();
-              if ((profile.frequency === 'quarterly') !== period.includes('Q'))
-                setPeriod(defaultFilingPeriod(profile.frequency));
+              if (
+                profile.frequency !== workspace.profile?.frequency ||
+                profile.effectiveFrom !== workspace.profile?.effectiveFrom
+              )
+                setPeriod(initialFilingPeriod(profile));
               setReview(null);
               toast.success(t('saved'));
             });
@@ -584,6 +627,13 @@ export default function VatFilings() {
                 `${endpoint}/documents/${selected.direction}/${selected.id}`,
                 {
                   ...metadata,
+                  registrationClaim: atRegistration
+                    ? metadata.registrationClaim
+                    : undefined,
+                  registrationDate: atRegistration ? effective : undefined,
+                  claimPeriod: atRegistration
+                    ? effective.slice(0, 7)
+                    : metadata.claimPeriod,
                   fingerprint: selected.fingerprint,
                   ...(selected.direction === 'received' ? { buckets } : {}),
                 },
@@ -609,7 +659,7 @@ export default function VatFilings() {
             {t('metadataHint')}{' '}
             {formatCurrency(selected.total, selected.currency)}
           </p>
-          <div className="grid sm:grid-cols-2 lg:grid-cols-3 gap-4">
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
             {metaSelect('classification', [
               'unsupported',
               'domestic',
@@ -665,29 +715,128 @@ export default function VatFilings() {
                   'none',
                   'partial',
                 ])}
-                {['full', 'partial'].includes(metadata.deduction) && (
+                {claiming && (
                   <>
-                    {metaField('deductibleTax', 'number')}
+                    {metadata.deduction === 'partial' && (
+                      <label className="label">
+                        {t('fields.businessPercent')}
+                        <input
+                          type="number"
+                          min={1}
+                          max={99}
+                          step={1}
+                          required
+                          className="input mt-1 min-w-0 tabular-nums"
+                          value={metadata.businessPercent ?? ''}
+                          onChange={(e) =>
+                            setMetadata({
+                              ...metadata,
+                              businessPercent: e.target.value
+                                ? Number(e.target.value)
+                                : undefined,
+                            })
+                          }
+                        />
+                        <span className="block mt-1 text-xs text-text-muted">
+                          {t('ratioHint')}
+                        </span>
+                      </label>
+                    )}
+                    {atRegistration ? (
+                      <label className="label">
+                        {t('fields.registrationClaim', {
+                          date: formatDate(`${effective}T00:00:00`),
+                        })}
+                        <select
+                          className="input mt-1 min-w-0"
+                          required
+                          value={metadata.registrationClaim ?? ''}
+                          onChange={(e) =>
+                            setMetadata({
+                              ...metadata,
+                              registrationClaim: e.target
+                                .value as FilingMetadata['registrationClaim'],
+                            })
+                          }
+                        >
+                          <option value="">{t('select')}</option>
+                          <option value="property">
+                            {t('options.property')}
+                          </option>
+                          <option value="investment">
+                            {t('options.investment')}
+                          </option>
+                        </select>
+                      </label>
+                    ) : (
+                      <label className="label">
+                        {t('fields.claimPeriod')}
+                        <select
+                          className="input mt-1 min-w-0"
+                          value={metadata.claimPeriod}
+                          onChange={(e) =>
+                            setMetadata({
+                              ...metadata,
+                              claimPeriod: e.target.value,
+                            })
+                          }
+                        >
+                          <option value="">{t('select')}</option>
+                          {filingPeriods(workspace.profile?.frequency).map(
+                            (p) => (
+                              <option key={p}>{p}</option>
+                            ),
+                          )}
+                        </select>
+                      </label>
+                    )}
                     <label className="label">
-                      {t('fields.claimPeriod')}
+                      {t('fields.assetKind')}
                       <select
                         className="input mt-1 min-w-0"
-                        value={metadata.claimPeriod}
+                        required={
+                          !!atRegistration &&
+                          metadata.registrationClaim === 'investment'
+                        }
+                        value={metadata.assetKind ?? ''}
                         onChange={(e) =>
                           setMetadata({
                             ...metadata,
-                            claimPeriod: e.target.value,
+                            assetKind: (e.target.value ||
+                              undefined) as FilingMetadata['assetKind'],
+                            assetUseDate: e.target.value
+                              ? metadata.assetUseDate
+                              : undefined,
                           })
                         }
                       >
-                        <option value="">{t('select')}</option>
-                        {filingPeriods(workspace.profile?.frequency).map(
-                          (p) => (
-                            <option key={p}>{p}</option>
-                          ),
-                        )}
+                        <option value="">{t('options.noAsset')}</option>
+                        {['movable', 'car', 'immovable'].map((kind) => (
+                          <option key={kind} value={kind}>
+                            {t(`options.${kind}`)}
+                          </option>
+                        ))}
                       </select>
                     </label>
+                    {metadata.assetKind && (
+                      <label className="label">
+                        {t('fields.assetUseDate')}
+                        <input
+                          type="date"
+                          required
+                          min={metadata.taxPoint}
+                          className="input mt-1 min-w-0"
+                          value={metadata.assetUseDate ?? ''}
+                          onChange={(e) =>
+                            setMetadata({
+                              ...metadata,
+                              assetUseDate: e.target.value,
+                            })
+                          }
+                        />
+                      </label>
+                    )}
+                    {!automatic && metaField('deductibleTax', 'number')}
                   </>
                 )}
               </>
@@ -721,6 +870,38 @@ export default function VatFilings() {
               </>
             )}
           </div>
+          {beforeRegistration &&
+            selected.direction === 'issued' &&
+            metadata.taxPoint.slice(0, 4) === effective.slice(0, 4) && (
+              <p className="text-sm text-text-secondary">
+                {t('priorSaleHint')}
+              </p>
+            )}
+          {claiming && automatic && (
+            <div className="rounded-xl bg-surface-sunken p-4 space-y-2 text-sm text-text-secondary">
+              {atRegistration && (
+                <p>
+                  {t('registrationHint', { period: effective.slice(0, 7) })}
+                </p>
+              )}
+              {metadata.assetKind && <p>{t('assetHint')}</p>}
+              <p>{t('autoHint')}</p>
+              {selected.metadata &&
+                selected.metadata.reviewedFingerprint ===
+                  selected.fingerprint &&
+                (!selected.metadata.registrationClaim ||
+                  selected.metadata.registrationDate === effective) &&
+                (selected.metadata.deduction === 'partial' ||
+                  selected.metadata.assetKind ||
+                  selected.metadata.registrationClaim) && (
+                  <p className="font-medium tabular-nums">
+                    {t('savedDeduction', {
+                      amount: formatCurrency(selected.metadata.deductibleTax),
+                    })}
+                  </p>
+                )}
+            </div>
+          )}
           {selected.direction === 'received' && (
             <ExpenseVatEditor buckets={buckets} onChange={setBuckets} />
           )}

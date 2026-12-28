@@ -1,5 +1,6 @@
 import { readFileSync } from 'node:fs';
 import { validateXML } from 'xmllint-wasm';
+import manifest from './vatSchemas/manifest.json';
 import { periodBounds, xmlDate } from './vatFiling';
 import type { FilingProfile, FilingReview, FilingType } from './vatFilingTypes';
 
@@ -47,6 +48,11 @@ export function generateFilingXml(
   };
   if (type === 'DPHDP3')
     Object.assign(header, {
+      // A new payer files a partial return. KH still uses the entire month.
+      ...(review.partialPeriod && {
+        zdobd_od: xmlDate(review.partialPeriod.from),
+        zdobd_do: xmlDate(review.partialPeriod.to),
+      }),
       dapdph_forma: review.mode === 'replacement' ? 'O' : 'B',
       typ_platce: p.status === 'identified' ? 'I' : 'P',
       c_okec: p.activityCode,
@@ -104,9 +110,15 @@ export function generateFilingXml(
           od_zdp23: tax(43),
           nar_zdp5: base(44),
           od_zdp5: tax(44),
+          ...(review.rows[45] && { odp_rez_nar: tax(45) }),
           odp_sum_nar: tax(46),
+          ...(review.rows[47] && { nar_maj: base(47), od_maj: tax(47) }),
         }),
       );
+      if (review.rows[50])
+        body.push(
+          element('Veta5', { plnosv_kf: base(50), plnosv_nkf: base(51) }),
+        );
     }
     body.push(
       element('Veta6', {
@@ -161,6 +173,7 @@ export async function validateFilingXml(type: FilingType, xml: string) {
     maxMemoryPages: 1024,
   });
   return {
+    schemaVersion: manifest.forms[type].version,
     valid: result.valid,
     errors: result.errors.map((e) => ({ message: e.message || e.rawMessage })),
   };

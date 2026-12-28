@@ -150,12 +150,12 @@ Errors: `400` invalid dates/tax data, missing EUR rate or inconsistent invoice t
 
 ## VAT filing workspace
 
-All `/api/vat-filings` routes require authentication and operate only on the current user's records. See [VAT filings](vat-filings.md) for the 2026 supported-case matrix, official sources and row mappings. These routes are separate from the accountant ZIP; they never submit to the tax authority.
+All `/api/vat-filings` routes require authentication and operate only on the current user's records. See [VAT filings](vat-filings.md) for the 2026–2027 supported-case matrix, official sources and row mappings. These routes are separate from the accountant ZIP; they never submit to the tax authority.
 
 | Method and path | Behavior |
 | --- | --- |
 | `GET /api/vat-filings/workspace` | Taxpayer profile, VAT-payer flag and normalized documents with source fingerprints and reviewed metadata, plus editable `profileDefaults` and `profileSourceAddress` from the existing user profile (not confirmed filing data). Attachments and credentials are excluded. |
-| `GET /api/vat-filings/code-lists` | Bundled official offices, branches, countries and 2026 activity codes for editing. |
+| `GET /api/vat-filings/code-lists` | Bundled official offices, branches, countries and activity codes overlapping the supported period for editing. |
 | `PUT /api/vat-filings/profile` | Replace the filing profile; synchronizes `vat_payer` while preserving unrelated company settings. |
 | `PUT /api/vat-filings/documents/:direction/:id` | Save explicit tax review; direction is `issued` or `received`. Requires current source `fingerprint`. Received documents may include `buckets`; the breakdown and metadata are saved atomically against the updated fingerprint, preserving historical totals. |
 | `PUT /api/vat-filings/expenses/:id/breakdown` | Save `{ buckets, fingerprint }`; requires sums to match existing base/tax/total exactly. |
@@ -166,13 +166,23 @@ All `/api/vat-filings` routes require authentication and operate only on the cur
 | `GET /api/vat-filings/versions/:id` | Saved taxpayer/document snapshot, calculation and validation. |
 | `GET /api/vat-filings/versions/:id/xml` | Original stored UTF-8 bytes, `application/xml`, attachment, `Cache-Control: private, no-store`. |
 
-`period` accepts `2026-01` through `2026-12` or `2026-Q1` through `2026-Q4`. `type` is `DPHDP3`, `DPHKH1` or `DPHSHV`. `mode` defaults to `original`; `replacement` is supported only for return/KH before the ordinary deadline. Unsupported subsequent/supplementary workflows cannot generate XML.
+`period` accepts `2026-01` through `2027-12` or `2026-Q1` through `2027-Q4`. `type` is `DPHDP3`, `DPHKH1` or `DPHSHV`. `mode` defaults to `original`; `replacement` is supported only for return/KH before the ordinary deadline. Unsupported subsequent/supplementary workflows cannot generate XML.
 
 Profile fields: `status` (`nonpayer`, `payer`, `identified`), `personType` (`individual`, `legal`, with legal persons blocked at review), `frequency` (`monthly`, `quarterly`), `vatId`, `firstName`, `lastName`, `street`, `houseNumber`, optional `houseOrientation`, `city`, `postcode`, `taxOffice`, `taxOfficeBranch`, `activityCode`, `email`, and `effectiveFrom` (`YYYY-MM-DD`, or empty while completing setup). Identity and code-list business validation occurs during review, allowing incomplete profiles to be saved for later completion.
 
 Document review fields: `classification` (`domestic`, `domestic_reverse_charge`, `eu_service`, `nonpayer_domestic`, `unsupported`), `country`, `vatId`, `counterpartyType` (`business`, `consumer`), `documentKind` (`ordinary`, `advance`, `correction`, `other`), `taxPoint`, `receivedDate`, `reference`, `deduction` (`unknown`, `full`, `none`, `partial`), `deductibleTax` (CZK), `claimPeriod`, `reverseChargeCode`, `exchangeRate`, `exchangeRateDate`, `exchangeRateSource` (`cnb`, `recorded`) and current source `fingerprint`. Dates use `YYYY-MM-DD` or empty strings where inapplicable. The server sets `reviewedFingerprint`; it does not accept it as proof of review from the caller. Unsupported choices save successfully but produce actionable blockers.
 
-Malformed input returns 400, absent or other-user records 404, stale source/preview 409, and blocked filing or mismatched historical breakdown totals 422. Reviews distinguish `blocker` and `warning`, include document/field references, calculated return rows, statement sections and reconciliation checks. XML schema failures block generation. Saved validation identifies local XSD validation separately from `epoImportVerified: false`; it never asserts submission.
+For received documents with a full or proportional claim, the following fields extend the existing JSON metadata. Omit inapplicable fields.
+
+| Field | Rules |
+| --- | --- |
+| `businessPercent` | Required for `partial` only. Integer 1–99 for §75. Older partial decisions without this value block export. |
+| `registrationClaim`, `registrationDate` | Explicit confirmation of eligible domestic business property under §79, either `property` (1) or `investment` (2). The latter requires a fixed asset. Supply the saved payer effective date and its month as `claimPeriod`. A changed registration returns 409. |
+| `assetKind`, `assetUseDate` | `movable`, `car` or `immovable` with the date put into use. Used for row 47 and the §79 calculation. |
+
+For a partial, registration or fixed-asset claim, send a numeric `deductibleTax` placeholder (zero is sufficient). The server replaces it with the amount calculated from the source breakdown and reviewed conversion and checks it again at export. Saved validation includes `xsd.schemaVersion` for the bundled validator alongside the export structure recorded in `schema_version`.
+
+Malformed input returns 400, absent or other-user records 404, stale source/preview 409, and blocked filing or mismatched historical breakdown totals 422. A return starting mid-period includes `review.partialPeriod` with inclusive ISO dates `from` and `to` for the XML header. KH and SH use the full period. Reviews distinguish `blocker` and `warning`, include document/field references, calculated return rows, statement sections and reconciliation checks. XML schema failures block generation. Saved validation identifies local XSD validation separately from `epoImportVerified: false`; it never asserts submission.
 
 The `unpaid_adjustment` blocker checks earlier domestic deductions against the §74b deadline and payment date, including historical periods and the later repayment period. Quarterly payers may settle through the applicable quarter end. Paid records without a valid payment date remain flagged; EU-service and domestic reverse-charge purchases are excluded from this check. See [the correction limitations](vat-filings.md#corrections-and-explicit-limitations).
 

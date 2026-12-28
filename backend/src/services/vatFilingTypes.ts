@@ -40,6 +40,11 @@ export interface FilingMetadata {
   receivedDate: string;
   reference: string;
   deduction: 'unknown' | 'full' | 'none' | 'partial';
+  businessPercent?: number;
+  registrationClaim?: 'property' | 'investment';
+  registrationDate?: string;
+  assetKind?: 'movable' | 'immovable' | 'car';
+  assetUseDate?: string;
   deductibleTax: number;
   claimPeriod: string;
   reverseChargeCode: string;
@@ -103,6 +108,7 @@ export interface StatementRow {
 }
 export interface FilingReview {
   period: string;
+  partialPeriod?: { from: string; to: string };
   type: FilingType;
   mode: FilingMode;
   schemaVersion: string;

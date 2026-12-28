@@ -316,3 +316,208 @@ it('lets a failed workspace load recover without a blank screen', async () => {
   expect(await screen.findByLabelText('First name')).toBeInTheDocument();
   expect(screen.queryByRole('alert')).not.toBeInTheDocument();
 });
+
+it('confirms §79 eligibility, fixes the claim month and clears hidden fields for no deduction', async () => {
+  vi.mocked(api.get).mockImplementation(async (endpoint) =>
+    endpoint.endsWith('/workspace')
+      ? {
+          profile: {
+            status: 'payer',
+            frequency: 'monthly',
+            effectiveFrom: '2027-01-15',
+          },
+          vatPayer: true,
+          documents: [
+            {
+              id: 'e1',
+              direction: 'received',
+              number: 'E1',
+              clientName: 'Supplier',
+              currency: 'CZK',
+              total: 121,
+              buckets: [{ rate: 21, base: 100, tax: 21 }],
+              fingerprint: 'current',
+              issueDate: '2026-12-01',
+              metadata: {
+                classification: 'domestic',
+                country: 'CZ',
+                receivedDate: '2026-12-02',
+              },
+            },
+          ],
+        }
+      : endpoint.endsWith('/code-lists')
+        ? { offices: [], branches: [], countries: [] }
+        : [],
+  );
+  render(
+    <MemoryRouter
+      initialEntries={['/vat-filings?section=documents&document=e1']}
+    >
+      <VatFilings />
+    </MemoryRouter>,
+  );
+  const decision = await screen.findByLabelText('Deduction decision');
+  const change = (element: HTMLElement, value: string) =>
+    fireEvent.change(element, { target: { value } });
+  change(decision, 'partial');
+  const registration = screen.getByLabelText(/I confirm business property/);
+  expect(registration).toBeRequired();
+  expect(screen.queryByLabelText('Claim period')).not.toBeInTheDocument();
+  expect(screen.getByText(/row 45 for 2027-01/)).toBeInTheDocument();
+  change(registration, 'property');
+  change(screen.getByLabelText(/Business use/), '75');
+  change(screen.getByLabelText('Fixed asset (row 47)'), 'car');
+  change(screen.getByLabelText('Date put into use'), '2026-12-15');
+  fireEvent.click(
+    screen.getByRole('button', { name: 'Save reviewed tax data' }),
+  );
+  await waitFor(() =>
+    expect(api.put).toHaveBeenCalledWith(
+      '/vat-filings/documents/received/e1',
+      expect.objectContaining({
+        deduction: 'partial',
+        businessPercent: 75,
+        registrationClaim: 'property',
+        registrationDate: '2027-01-15',
+        claimPeriod: '2027-01',
+        assetKind: 'car',
+        assetUseDate: '2026-12-15',
+      }),
+    ),
+  );
+  await waitFor(() =>
+    expect(
+      screen.getByRole('button', { name: 'Save reviewed tax data' }),
+    ).toBeEnabled(),
+  );
+  change(decision, 'partial');
+  change(screen.getByLabelText(/Business use/), '50');
+  change(screen.getByLabelText(/I confirm business property/), 'property');
+  change(decision, 'none');
+  fireEvent.click(
+    screen.getByRole('button', { name: 'Save reviewed tax data' }),
+  );
+  await waitFor(() => expect(api.put).toHaveBeenCalledTimes(2));
+  expect(vi.mocked(api.put).mock.calls[1][1]).toMatchObject({
+    deduction: 'none',
+    claimPeriod: '',
+    deductibleTax: 0,
+    registrationDate: undefined,
+    registrationClaim: undefined,
+    businessPercent: undefined,
+  });
+});
+
+it('requires a new §79 confirmation when the registration date changes and retains full business use', async () => {
+  await i18n.changeLanguage('cs');
+  vi.mocked(api.get).mockImplementation(async (endpoint) =>
+    endpoint.endsWith('/workspace')
+      ? {
+          profile: {
+            status: 'payer',
+            frequency: 'monthly',
+            effectiveFrom: '2027-01-20',
+          },
+          vatPayer: true,
+          documents: [
+            {
+              id: 'e1',
+              direction: 'received',
+              number: 'E1',
+              clientName: 'Supplier',
+              currency: 'CZK',
+              total: 121,
+              buckets: [{ rate: 21, base: 100, tax: 21 }],
+              fingerprint: 'current',
+              issueDate: '2026-12-01',
+              metadata: {
+                classification: 'domestic',
+                country: 'CZ',
+                receivedDate: '2026-12-02',
+                reviewedFingerprint: 'current',
+                deduction: 'full',
+                assetKind: 'car',
+                assetUseDate: '2026-12-15',
+                registrationClaim: 'property',
+                deductibleTax: 16.8,
+                claimPeriod: '2027-01',
+                registrationDate: '2027-01-15',
+              },
+            },
+          ],
+        }
+      : endpoint.endsWith('/code-lists')
+        ? { offices: [], branches: [], countries: [] }
+        : [],
+  );
+  render(
+    <MemoryRouter
+      initialEntries={['/vat-filings?section=documents&document=e1']}
+    >
+      <VatFilings />
+    </MemoryRouter>,
+  );
+  const confirmation = await screen.findByLabelText(
+    /Potvrzuji obchodní majetek/,
+  );
+  expect(confirmation).toBeInvalid();
+  expect(
+    screen.queryByText(/Poslední uložený odpočet/),
+  ).not.toBeInTheDocument();
+  expect(screen.queryByLabelText(/Podíl využití/)).not.toBeInTheDocument();
+  const save = screen.getByRole('button', {
+    name: 'Uložit zkontrolované údaje',
+  });
+  fireEvent.click(save);
+  expect(api.put).not.toHaveBeenCalled();
+  fireEvent.change(confirmation, { target: { value: 'property' } });
+  fireEvent.click(save);
+  await waitFor(() =>
+    expect(api.put).toHaveBeenCalledWith(
+      '/vat-filings/documents/received/e1',
+      expect.objectContaining({
+        deduction: 'full',
+        registrationClaim: 'property',
+        registrationDate: '2027-01-20',
+        assetKind: 'car',
+        assetUseDate: '2026-12-15',
+        claimPeriod: '2027-01',
+      }),
+    ),
+  );
+});
+
+it('shows the reviewed first return dates and distinguishes the deduction from the asset value', async () => {
+  vi.mocked(api.post).mockResolvedValue({
+    review: {
+      ...review,
+      period: '2027-01',
+      partialPeriod: { from: '2027-01-15', to: '2027-01-31' },
+      rows: {
+        45: { base: 0, tax: 168000, documents: [] },
+        47: { base: 1000000, tax: 210000, documents: [] },
+      },
+    },
+    snapshotHash: 'first-return',
+    previousId: null,
+  });
+  render(
+    <MemoryRouter initialEntries={['/vat-filings?section=review']}>
+      <VatFilings />
+    </MemoryRouter>,
+  );
+  fireEvent.change(await screen.findByLabelText('Period'), {
+    target: { value: '2027-01' },
+  });
+  fireEvent.click(screen.getByRole('button', { name: 'Calculate and validate' }));
+  expect(
+    await screen.findByText('Partial return from 1/15/2027 to 1/31/2027'),
+  ).toBeInTheDocument();
+  expect(
+    screen.getByRole('row', { name: /45.*registration/i }),
+  ).toHaveTextContent('168,000');
+  expect(screen.getByRole('row', { name: /47.*asset/i })).toHaveTextContent(
+    '210,000',
+  );
+});

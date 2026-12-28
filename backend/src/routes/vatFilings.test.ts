@@ -272,3 +272,113 @@ it('rejects breakdown edits that change historical totals without saving any tax
     false,
   );
 });
+
+describe('reviewing registration and proportional purchases', () => {
+  const path = `/vat-filings/documents/received/${id}`;
+  async function setup() {
+    const { doc } = await import('../test/fixtures/vatFiling');
+    const d = doc({
+      id,
+      direction: 'received',
+      status: 'paid',
+      paidAt: '2026-08-15',
+    });
+    const data = {
+      ...snapshot,
+      profile: { ...profile, effectiveFrom: '2027-01-15' },
+      documents: [d],
+    };
+    mocks.load.mockResolvedValue(data);
+    return {
+      data,
+      body: {
+        ...d.metadata!,
+        fingerprint: d.fingerprint,
+        deduction: 'partial',
+        businessPercent: 75,
+        deductibleTax: 9999,
+        claimPeriod: '2027-01',
+        registrationClaim: 'property',
+        registrationDate: '2027-01-15',
+        assetKind: 'car',
+        assetUseDate: '2026-08-15',
+      },
+    };
+  }
+  it('derives the amount from the locked source and saves it through a validated XML version', async () => {
+    const { data, body } = await setup();
+    const saved = await request(app).put(path).send(body);
+    expect(saved.status).toBe(200);
+    expect(saved.body).toMatchObject({
+      businessPercent: 75,
+      deductibleTax: 1260,
+      registrationClaim: 'property',
+      assetKind: 'car',
+      assetUseDate: '2026-08-15',
+      registrationDate: '2027-01-15',
+    });
+    const update = mocks.dbQuery.mock.calls.find(([sql]) =>
+      sql.startsWith('UPDATE expenses'),
+    );
+    expect(update![1]).toEqual([JSON.stringify(saved.body), id, user]);
+    data.documents[0].metadata = saved.body;
+    const params = { period: '2027-01', type: 'DPHDP3' };
+    const preview = await request(app).post('/vat-filings/review').send(params);
+    expect(preview.status).toBe(200);
+    expect(preview.body.review.rows[45].tax).toBe(1260);
+    expect(preview.body.review.rows[47].tax).toBe(1575);
+    mocks.dbQuery.mockImplementation(async (sql: string) => ({
+      rows: sql.startsWith('INSERT') ? [{ id }] : [],
+    }));
+    const version = await request(app)
+      .post('/vat-filings/versions')
+      .send({
+        ...params,
+        snapshotHash: preview.body.snapshotHash,
+      });
+    expect(version.status).toBe(201);
+    const values = mocks.dbQuery.mock.calls.find(([sql]) =>
+      sql.startsWith('INSERT'),
+    )![1];
+    expect(values[9]).toContain('odp_rez_nar="1260"');
+    expect(values[9]).toContain('od_maj="1575"');
+    expect(JSON.parse(values[8]).xsd.valid).toBe(true);
+  });
+  it.each([
+    { businessPercent: 0 },
+    { businessPercent: '50' },
+    { businessPercent: 100 },
+    { businessPercent: 50.5 },
+    { assetUseDate: '2026-02-29' },
+    { assetKind: 'unknown' },
+    { registrationClaim: true },
+    { claimPeriod: '2027-02' },
+    { classification: 'eu_service' },
+    { deduction: 'none' },
+    {
+      registrationClaim: 'investment',
+      assetKind: undefined,
+      assetUseDate: undefined,
+    },
+  ])('rejects invalid metadata without writes %j', async (patch) => {
+    const { body } = await setup();
+    expect(
+      (
+        await request(app)
+          .put(path)
+          .send({ ...body, ...patch })
+      ).status,
+    ).toBe(400);
+    expect(mocks.dbQuery).not.toHaveBeenCalled();
+  });
+  it('rejects stale registration dates before writing a breakdown or confirming eligibility', async () => {
+    const { body } = await setup();
+    const result = await request(app)
+      .put(path)
+      .send({ ...body, registrationDate: '2027-01-10' });
+    expect(result.status).toBe(409);
+    expect(
+      mocks.dbQuery.mock.calls.some(([sql]) => sql.startsWith('UPDATE')),
+    ).toBe(false);
+  });
+});
