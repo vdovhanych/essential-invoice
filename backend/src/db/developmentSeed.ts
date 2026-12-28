@@ -3,12 +3,13 @@ import { body, validationResult } from 'express-validator';
 import type { Pool, PoolClient } from 'pg';
 import { calculateInvoiceTax, roundMoney, type LineItem } from '../utils/money';
 import { generateSpayd } from '../utils/validation';
-import { validDate, reviewFiling } from '../services/vatFiling';
+import { claimsVat, filingAmounts } from '../services/vatDeduction';
+import { periodBounds, validDate, reviewFiling } from '../services/vatFiling';
 import { fingerprint, loadFilingSnapshot } from '../services/vatFilingData';
 import { generateFilingXml, validateFilingXml } from '../services/vatFilingXml';
-import { filingTypes, type FilingMetadata, type FilingProfile } from '../services/vatFilingTypes';
+import { filingTypes, type FilingMetadata, type FilingProfile, type TaxBucket } from '../services/vatFilingTypes';
 
-export const seedScenarios = ['core', 'vat', 'identified'] as const;
+export const seedScenarios = ['core', 'vat', 'identified', 'registration'] as const;
 export type SeedScenario = typeof seedScenarios[number];
 export interface SeedOptions { email: string; password: string; date: string; scenarios: SeedScenario[] }
 
@@ -29,7 +30,7 @@ export function validateSeedOptions(options: SeedOptions) {
   if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(options.email) || options.email.length > 240) throw new Error('Invalid seed email');
   if (options.password.length < 8) throw new Error('Seed password must have at least 8 characters');
   if (!options.scenarios.length || new Set(options.scenarios).size !== options.scenarios.length || options.scenarios.some(s => !seedScenarios.includes(s))) {
-    throw new Error('Choose core, vat, identified, or all');
+    throw new Error(`Choose ${seedScenarios.join(', ')}, or all`);
   }
 }
 
@@ -61,6 +62,7 @@ const item = (description: string, unitPrice: number, quantity = 1, vatRate = 0,
 });
 const TAX_DATE = '2026-08-10';
 const TAX_PERIOD = '2026-08';
+const REGISTRATION_DATE = '2027-01-15';
 const EUR_RATE = 25.125; // Fixed synthetic recorded rate; never fetched from CNB.
 
 function coreInvoices(today: string): Invoice[] {
@@ -80,6 +82,22 @@ function coreInvoices(today: string): Invoice[] {
 }
 
 function taxInvoices(scenario: SeedScenario): Invoice[] {
+  if (scenario === 'registration') {
+    const previousDay = shiftSeedDate(REGISTRATION_DATE, -1);
+    return [
+      {
+        key: 'before-registration', classification: 'nonpayer_domestic', status: 'paid',
+        issue: previousDay, due: previousDay, paid: previousDay,
+        items: [item('Služby před registrací k DPH', 20000)],
+      },
+      {
+        key: 'registration-day', classification: 'domestic', status: 'paid',
+        issue: REGISTRATION_DATE, due: '2027-01-29', paid: '2027-01-22',
+        items: [item('Služby v den registrace k DPH', 100000, 1, 21)],
+      },
+    ];
+  }
+
   const invoice = (key: string, items: Item[], patch: Partial<Invoice> = {}): Invoice => ({
     key, items, status: 'paid', issue: TAX_DATE, due: '2026-08-24', paid: '2026-08-20', classification: 'domestic', ...patch,
   });
@@ -96,11 +114,39 @@ function taxInvoices(scenario: SeedScenario): Invoice[] {
   ];
 }
 
-const profile = (scenario: SeedScenario): FilingProfile => ({
-  status: scenario === 'vat' ? 'payer' : 'identified', personType: 'individual', frequency: 'monthly',
+type Expense = {
+  key: string;
+  number?: string;
+  issue?: string;
+  currency: 'CZK' | 'EUR';
+  paid: boolean;
+  buckets: TaxBucket[];
+  classification: FilingMetadata['classification'];
+  claim?: Pick<FilingMetadata, 'deduction' | 'businessPercent' | 'registrationClaim' | 'registrationDate' | 'assetKind' | 'assetUseDate'>;
+};
+
+function registrationExpenses(): Expense[] {
+  const purchase = (number: string, key: string, issue: string, base: number, claim: Expense['claim']): Expense => ({
+    number, key, issue, currency: 'CZK', paid: true, classification: 'domestic',
+    buckets: [{ rate: 21, base, tax: roundMoney(base * 0.21) }], claim,
+  });
+  return [
+    purchase('N-AUTO', 'registration-car', '2026-12-15', 1000000, {
+      deduction: 'full', assetKind: 'car', assetUseDate: '2026-12-18',
+      registrationClaim: 'property', registrationDate: REGISTRATION_DATE,
+    }),
+    // Leave one candidate unreviewed so the first return shows the §79 prompt.
+    purchase('N-ZASOBY', 'registration-stock', '2027-01-08', 5000, { deduction: 'unknown' }),
+    purchase('N-POMER', 'business-use', '2027-01-18', 10000, { deduction: 'partial', businessPercent: 60 }),
+    purchase('N-PLNY', 'full-deduction', '2027-01-20', 4000, { deduction: 'full' }),
+  ];
+}
+
+const profile = (scenario: Exclude<SeedScenario, 'core'>): FilingProfile => ({
+  status: scenario === 'identified' ? 'identified' : 'payer', personType: 'individual', frequency: 'monthly',
   vatId: 'CZ9001010007', firstName: 'Test', lastName: 'Novák', street: 'Testovací', houseNumber: '1',
   city: 'Praha', postcode: '11000', taxOffice: '451', taxOfficeBranch: '2001', activityCode: '621000',
-  email: 'vat-test@example.com', effectiveFrom: '2026-01-01',
+  email: 'vat-test@example.com', effectiveFrom: scenario === 'registration' ? REGISTRATION_DATE : '2026-01-01',
 });
 
 async function insert(db: PoolClient, table: string, values: Record<string, unknown>): Promise<string> {
@@ -112,16 +158,19 @@ async function insert(db: PoolClient, table: string, values: Record<string, unkn
 
 async function createScenario(db: PoolClient, scenario: SeedScenario, options: SeedOptions, passwordHash: string) {
   const email = seedEmail(options.email, scenario);
+  const taxpayer = scenario === 'core' ? null : profile(scenario);
+  const payer = taxpayer?.status === 'payer';
+  const period = scenario === 'registration' ? REGISTRATION_DATE.slice(0, 7) : TAX_PERIOD;
   const userId = await insert(db, 'users', {
     email, password_hash: passwordHash, name: `Test ${scenario}`, company_name: `Syntetický vývojář (${scenario})`,
-    company_ico: '00000019', company_dic: scenario === 'core' ? null : profile(scenario).vatId,
+    company_ico: '00000019', company_dic: taxpayer?.vatId ?? null,
     company_address: 'Testovací 1\n110 00 Praha', bank_account: '0000192000145399', bank_code: '0800',
-    vat_payer: scenario === 'vat', onboarding_completed: true, pausalni_dan_enabled: scenario === 'core',
+    vat_payer: payer, onboarding_completed: true, pausalni_dan_enabled: scenario === 'core',
     pausalni_dan_tier: 1, pausalni_dan_limit: 1000000,
-    vat_filing_profile: scenario === 'core' ? null : JSON.stringify(profile(scenario)),
+    vat_filing_profile: taxpayer ? JSON.stringify(taxpayer) : null,
   });
   await insert(db, 'settings', {
-    user_id: userId, invoice_number_prefix: 'FV', invoice_number_format: 'YYYYMM##', default_vat_rate: scenario === 'vat' ? 21 : 0,
+    user_id: userId, invoice_number_prefix: 'FV', invoice_number_format: 'YYYYMM##', default_vat_rate: payer ? 21 : 0,
     default_payment_terms: 14, calculator_enabled: true, ai_enabled: false,
   });
   const clients: Record<string, string> = {};
@@ -142,7 +191,8 @@ async function createScenario(db: PoolClient, scenario: SeedScenario, options: S
   const monthCounts = new Map<string, number>();
   for (const fixture of scenario === 'core' ? coreInvoices(options.date) : taxInvoices(scenario)) {
     const currency = fixture.currency || 'CZK';
-    const totals = calculateInvoiceTax(fixture.items, scenario === 'vat' ? 21 : 0);
+    const vatRate = payer && fixture.issue >= taxpayer.effectiveFrom ? 21 : 0;
+    const totals = calculateInvoiceTax(fixture.items, vatRate);
     const month = fixture.issue.slice(0, 7).replace('-', '');
     const seq = (monthCounts.get(month) || 0) + 1;
     monthCounts.set(month, seq);
@@ -151,7 +201,7 @@ async function createScenario(db: PoolClient, scenario: SeedScenario, options: S
     const id = await insert(db, 'invoices', {
       user_id: userId, client_id: clients[fixture.client || 'customer'], invoice_number: number, variable_symbol: vs,
       status: fixture.status, currency, issue_date: fixture.issue, due_date: fixture.due, delivery_date: fixture.issue,
-      subtotal: totals.subtotal, vat_rate: scenario === 'vat' ? 21 : 0, vat_amount: totals.vatAmount, total: totals.total,
+      subtotal: totals.subtotal, vat_rate: vatRate, vat_amount: totals.vatAmount, total: totals.total,
       notes: `Seed: ${fixture.key}`, paid_at: fixture.paid || null,
       sent_at: fixture.status === 'draft' ? null : fixture.issue,
       exchange_rate: currency === 'EUR' ? EUR_RATE : null, total_czk: currency === 'EUR' ? roundMoney(totals.total * EUR_RATE) : null,
@@ -168,23 +218,24 @@ async function createScenario(db: PoolClient, scenario: SeedScenario, options: S
       reverseChargeCode: fixture.classification === 'domestic_reverse_charge' ? '4' : '',
     });
   }
-  const expenseDate = scenario === 'core' ? shiftSeedDate(options.date, -5) : TAX_DATE;
-  const expenses = scenario === 'core' ? [
+  const defaultExpenseDate = scenario === 'core' ? shiftSeedDate(options.date, -5) : TAX_DATE;
+  const expenses: Expense[] = scenario === 'registration' ? registrationExpenses() : scenario === 'core' ? [
     { key: 'hosting-paid', currency: 'CZK', paid: true, buckets: [{ rate: 0, base: 2500, tax: 0 }], classification: 'nonpayer_domestic' as const },
     { key: 'eur-unpaid', currency: 'EUR', paid: false, buckets: [{ rate: 0, base: 19.99, tax: 0 }], classification: 'nonpayer_domestic' as const },
   ] : scenario === 'vat' ? [
-    { key: 'mixed-supplier-rounding', currency: 'CZK', paid: true, buckets: [{ rate: 21, base: 100, tax: 21.01 }, { rate: 12, base: 100, tax: 12 }], classification: 'domestic' as const },
+    { key: 'mixed-supplier-rounding', currency: 'CZK', paid: true, buckets: [{ rate: 21, base: 100, tax: 21.01 }, { rate: 12, base: 100, tax: 12 }], classification: 'domestic', claim: { deduction: 'full' } },
     { key: 'supplier-no-deduction', currency: 'CZK', paid: true, buckets: [{ rate: 21, base: 10000, tax: 2100 }], classification: 'domestic' as const },
   ] : [
     { key: 'eu-service-received', currency: 'EUR', paid: true, buckets: [{ rate: 21, base: 100, tax: 0 }], classification: 'eu_service' as const },
   ];
   for (const [index, expense] of expenses.entries()) {
+    const expenseDate = expense.issue ?? defaultExpenseDate;
     const amount = roundMoney(expense.buckets.reduce((s, b) => s + b.base, 0));
     const tax = roundMoney(expense.buckets.reduce((s, b) => s + b.tax, 0));
     const total = roundMoney(amount + tax);
     const id = await insert(db, 'expenses', {
       user_id: userId, client_id: clients[expense.classification === 'eu_service' ? 'eu' : 'supplier'],
-      expense_number: `N${expenseDate.replaceAll('-', '')}${index + 1}`, supplier_invoice_number: `SYNTHETIC-${index + 1}`,
+      expense_number: expense.number ?? `N${expenseDate.replaceAll('-', '')}${index + 1}`, supplier_invoice_number: `SYNTHETIC-${index + 1}`,
       status: expense.paid ? 'paid' : 'unpaid', currency: expense.currency, issue_date: expenseDate, due_date: shiftSeedDate(expenseDate, 14), delivery_date: expenseDate,
       amount, vat_rate: expense.buckets[0].rate, vat_amount: tax, total, vat_breakdown: JSON.stringify(expense.buckets),
       paid_at: expense.paid ? shiftSeedDate(expenseDate, 2) : null, description: `Seed: ${expense.key}`,
@@ -193,12 +244,10 @@ async function createScenario(db: PoolClient, scenario: SeedScenario, options: S
       file_name: index === 0 ? 'synthetic-receipt.png' : null, file_mime_type: index === 0 ? 'image/png' : null,
       file_data: index === 0 ? 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAADElEQVR4nGNwcPgPAAJDAYBXZRC4AAAAAElFTkSuQmCC' : null,
     });
-    if (scenario !== 'core') metadata.set(id, {
+    if (taxpayer && expense.claim?.deduction !== 'unknown') metadata.set(id, {
       classification: expense.classification, country: expense.classification === 'eu_service' ? 'DE' : 'CZ',
       vatId: expense.classification === 'eu_service' ? 'DE123456789' : 'CZ00000035',
-      deduction: expense.key === 'mixed-supplier-rounding' ? 'full' : 'none',
-      deductibleTax: expense.key === 'mixed-supplier-rounding' ? tax : 0,
-      claimPeriod: expense.key === 'mixed-supplier-rounding' ? TAX_PERIOD : '',
+      ...expense.claim,
     });
   }
   if (scenario === 'core') {
@@ -224,25 +273,31 @@ async function createScenario(db: PoolClient, scenario: SeedScenario, options: S
     // Review actual stored values (including decimals and dates), not parallel fixture totals.
     let snapshot = await loadFilingSnapshot(db, userId);
     for (const doc of snapshot.documents) {
+      const decision = metadata.get(doc.id);
+      if (!decision) continue;
       const reviewed: FilingMetadata = {
         classification: 'domestic', country: 'CZ', vatId: '', counterpartyType: 'business', documentKind: 'ordinary',
         taxPoint: doc.deliveryDate, receivedDate: doc.direction === 'received' ? shiftSeedDate(doc.issueDate, 1) : '', reference: '',
         deduction: 'none', deductibleTax: 0, claimPeriod: '', reverseChargeCode: '', exchangeRate: doc.currency === 'EUR' ? EUR_RATE : 1,
         exchangeRateDate: doc.deliveryDate, exchangeRateSource: 'recorded', reviewedFingerprint: doc.fingerprint,
-        ...metadata.get(doc.id),
+        ...decision,
       };
+      if (doc.direction === 'received' && claimsVat(reviewed)) {
+        reviewed.claimPeriod = period;
+        reviewed.deductibleTax = filingAmounts(doc.buckets, reviewed, reviewed.exchangeRate).deductibleTax;
+      }
       await db.query(`UPDATE ${doc.direction === 'issued' ? 'invoices' : 'expenses'} SET vat_filing=$1 WHERE id=$2 AND user_id=$3`, [JSON.stringify(reviewed), doc.id, userId]);
     }
     snapshot = await loadFilingSnapshot(db, userId);
     for (const type of filingTypes) {
-      const review = reviewFiling(snapshot, TAX_PERIOD, type);
+      const review = reviewFiling(snapshot, period, type);
       if (review.issues.some(i => i.severity === 'blocker')) throw new Error(`Seed ${scenario}/${type} has filing blockers: ${review.issues.map(i => i.code).join(', ')}`);
       if (!review.applicable) continue;
-      const xml = generateFilingXml(review, snapshot.profile!, '2026-09-01');
+      const xml = generateFilingXml(review, snapshot.profile!, shiftSeedDate(periodBounds(period).to, 1));
       const xsd = await validateFilingXml(type, xml);
       if (!xsd.valid) throw new Error(`Seed ${scenario}/${type} failed offline XML validation`);
       await insert(db, 'vat_filing_versions', {
-        user_id: userId, period: TAX_PERIOD, filing_type: type, filing_mode: 'original', schema_version: review.schemaVersion,
+        user_id: userId, period, filing_type: type, filing_mode: 'original', schema_version: review.schemaVersion,
         snapshot: JSON.stringify(snapshot), snapshot_hash: fingerprint(snapshot), calculation: JSON.stringify(review),
         validation: JSON.stringify({ issues: review.issues, xsd, reconciliation: review.reconciliation, epoImportVerified: false }), xml,
       });

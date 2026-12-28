@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { assertLocalSeedEnvironment, normalizeSeedEmail, seedEmail, shiftSeedDate, validateSeedOptions } from './developmentSeed';
+import { assertLocalSeedEnvironment, normalizeSeedEmail, seedEmail, seedScenarios, shiftSeedDate, validateSeedOptions } from './developmentSeed';
 
 describe('development seed safeguards', () => {
   const local = { SEED_CONFIRM_LOCAL: '1', DB_HOST: '127.0.0.1', DB_NAME: 'essential_seed_test' };
@@ -12,19 +12,20 @@ describe('development seed safeguards', () => {
     }
   });
   it('validates CLI values before writes and distinguishes scenario identities', () => {
-    const options = { email: 'local@example.invalid', password: 'scratch-password', date: '2026-10-26', scenarios: ['core', 'vat', 'identified'] as const };
+    const options = { email: 'local@example.invalid', password: 'scratch-password', date: '2026-10-26', scenarios: seedScenarios };
     expect(() => validateSeedOptions({ ...options, scenarios: [...options.scenarios] })).not.toThrow();
     for (const patch of [{ date: '2026-02-30' }, { password: 'short' }, { email: 'invalid' }, { scenarios: [] }, { scenarios: ['core', 'core'] }, { scenarios: ['unknown'] }]) {
       expect(() => validateSeedOptions({ ...options, scenarios: [...options.scenarios], ...patch } as any)).toThrow();
     }
     expect(seedEmail(options.email, 'vat')).toBe('vat_local@example.invalid');
     expect(seedEmail(options.email, 'identified')).toBe('identified_local@example.invalid');
+    expect(seedEmail('test@example.invalid', 'registration')).toBe('registration_test@example.invalid');
   });
   it('uses the same email identity as login, including provider aliases', async () => {
     for (const [input, expected] of [['Developer@example.invalid', 'developer@example.invalid'], ['Developer.Name+local@gmail.com', 'developername@gmail.com'], ['developer-local@yahoo.com', 'developer@yahoo.com']]) {
       const email = await normalizeSeedEmail(input);
       expect(email).toBe(expected);
-      for (const scenario of ['core', 'vat', 'identified'] as const) {
+      for (const scenario of seedScenarios) {
         const address = seedEmail(email, scenario);
         expect(await normalizeSeedEmail(address)).toBe(address);
       }
