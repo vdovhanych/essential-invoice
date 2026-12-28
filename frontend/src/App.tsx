@@ -19,7 +19,6 @@ const Expenses = lazy(() => import('./pages/Expenses'));
 const ExpenseCreate = lazy(() => import('./pages/ExpenseCreate'));
 const ExpenseDetail = lazy(() => import('./pages/ExpenseDetail'));
 const Calculator = lazy(() => import('./pages/Calculator'));
-const Exports = lazy(() => import('./components/AccountantExport'));
 const VatFilings = lazy(() => import('./pages/VatFilings'));
 const Settings = lazy(() => import('./pages/Settings'));
 const Profile = lazy(() => import('./pages/Profile'));
@@ -105,8 +104,7 @@ export default function App() {
           <Route path="clients" element={<Clients />} />
           <Route path="clients/:id" element={<ClientDetail />} />
           <Route path="payments" element={<Payments />} />
-          <Route path="exports" element={<Exports />} />
-          <Route path="settings/exports" element={<Navigate to="/exports" replace />} />
+          <Route path="exports" element={<Navigate to="/settings/exports" replace />} />
           <Route path="vat-filings" element={<VatFilings />} />
           <Route path="calculator" element={<Calculator />} />
           {/* Sections are routes so mobile can drill in and the back button works */}

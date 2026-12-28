@@ -7,6 +7,11 @@ interface Registration {
   vatFilingEffectiveFrom?: string | null;
 }
 
+// A scheduled registration also needs access to prepare the first return.
+export function showVatNavigation(user: Registration | null | undefined) {
+  return !!user?.vatPayer || user?.vatFilingStatus === 'payer' || user?.vatFilingStatus === 'identified';
+}
+
 export function payerAtTaxPoint(user: Registration | null, taxPoint: string) {
   if (!user?.vatFilingStatus || !user.vatFilingEffectiveFrom) return user?.vatPayer !== false;
   return user.vatFilingStatus === 'payer' && taxPoint >= user.vatFilingEffectiveFrom;

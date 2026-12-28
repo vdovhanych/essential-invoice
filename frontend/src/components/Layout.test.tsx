@@ -4,10 +4,11 @@ import { MemoryRouter } from 'react-router-dom';
 import Layout from './Layout';
 
 const mockLogout = vi.fn();
+let registration: Record<string, unknown> = {};
 
 vi.mock('../context/AuthContext', () => ({
   useAuth: () => ({
-    user: { id: '1', name: 'Jan Dvořák', email: 'jan@test.cz' },
+    user: { id: '1', name: 'Jan Dvořák', email: 'jan@test.cz', ...registration },
     logout: mockLogout,
   }),
 }));
@@ -36,7 +37,7 @@ vi.mock('lucide-react', () => {
     LayoutDashboard: icon('dashboard'),
     FileText: icon('filetext'),
     Users: icon('users'),
-    Download: icon('download'),
+    FileCheck2: icon('filecheck'),
     CreditCard: icon('creditcard'),
     Settings: icon('settings'),
     LogOut: icon('logout'),
@@ -63,6 +64,7 @@ function renderLayout(path = '/') {
 describe('Layout', () => {
   beforeEach(() => {
     vi.clearAllMocks();
+    registration = { vatPayer: true };
     mockGet.mockReset();
     mockGet.mockImplementation((url: string) => {
       if (url === '/settings') return Promise.resolve({ calculatorEnabled: false });
@@ -71,12 +73,23 @@ describe('Layout', () => {
     });
   });
 
-  it.each(['/exports', '/vat-filings'])('keeps Exports active at %s', async (path) => {
+  it.each(['/vat-filings', '/vat-filings?section=review'])('keeps VAT active at %s', async (path) => {
     renderLayout(path);
-    const link = await screen.findByRole('link', { name: 'Exporty' });
-    expect(link).toHaveAttribute('href', '/exports');
+    const link = await screen.findByRole('link', { name: 'DPH' });
+    expect(link).toHaveAttribute('href', '/vat-filings');
     expect(link).toHaveAttribute('aria-current', 'page');
     expect(screen.getByText('Nastavení').closest('a')).not.toHaveAttribute('aria-current');
+  });
+
+  it.each([
+    [true, null, true], [false, 'identified', true], [false, 'payer', true],
+    [false, 'nonpayer', false], [false, null, false], [undefined, null, false],
+  ] as const)('shows VAT for payer=%s and registration=%s only when applicable', async (vatPayer, vatFilingStatus, expected) => {
+    registration = { vatPayer, vatFilingStatus };
+    renderLayout('/settings/exports');
+    expect(await screen.findByRole('link', { name: 'Nastavení' })).toHaveAttribute('aria-current', 'page');
+    expect(!!screen.queryByRole('link', { name: 'DPH' })).toBe(expected);
+    expect(screen.queryByRole('link', { name: /Export/ })).not.toBeInTheDocument();
   });
 
   it('renders the user in the sidebar footer with initials', async () => {

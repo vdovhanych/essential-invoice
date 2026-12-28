@@ -5,14 +5,23 @@ import { ThemeProvider } from './context/ThemeContext';
 import App from './App';
 
 vi.mock('./context/AuthContext', () => ({
-  useAuth: () => ({ user: { name: 'Jan Novák', vatPayer: true, onboardingCompleted: true } }),
+  useAuth: () => ({ user: {
+    name: 'Jan Novák', vatPayer: true, onboardingCompleted: true, vatFilingStatus: 'payer',
+    vatFilingEffectiveFrom: '2026-01-01', vatFilingFrequency: 'monthly',
+  } }),
 }));
 vi.mock('./context/AIContext', () => ({ useAI: () => ({ aiStatus: { available: false } }) }));
 vi.mock('./components/AIAssistant', () => ({ default: () => null }));
 vi.mock('./utils/api', () => ({
   api: {
     get: async (url: string) => {
-      if (url.endsWith('/workspace')) return { profile: null, documents: [], vatPayer: true };
+      if (url.includes('/summary?period=')) return {
+        period: url.split('=')[1], from: '2026-01-01', to: '2026-01-31', outputVat: 500, deduction: 105,
+        payable: 395, excess: 0, excludedDocuments: 0, drafts: 0, hasFilingBlockers: false,
+      };
+      if (url.endsWith('/workspace')) return {
+        profile: { frequency: 'monthly', effectiveFrom: '2026-01-01', status: 'payer' }, documents: [], vatPayer: true,
+      };
       if (url.endsWith('/code-lists')) return { offices: [], branches: [], countries: [] };
       return [];
     },
@@ -32,26 +41,33 @@ afterEach(() => {
 
 it.each([
   [390, 'light'], [390, 'dark'], [1280, 'light'], [1280, 'dark'],
-] as const)('redirects old export links and keeps the filing workspace under Exports at %i px in %s mode', async (width, theme) => {
+] as const)('separates VAT from the accountant ZIP at %i px in %s mode', async (width, theme) => {
   vi.stubGlobal('innerWidth', width);
   localStorage.setItem('theme-preference', theme);
-  render(<MemoryRouter initialEntries={['/settings/exports']}>
+  render(<MemoryRouter initialEntries={['/exports']}>
     <ThemeProvider><App /><LocationProbe /></ThemeProvider>
   </MemoryRouter>);
-  expect(await screen.findByRole('heading', { name: 'Exporty', level: 1 })).toBeVisible();
-  expect(screen.getByText('REPLACE /exports')).toBeInTheDocument();
+  expect(await screen.findByRole('form', { name: 'Export pro účetní' })).toBeVisible();
+  expect(screen.getByText('REPLACE /settings/exports')).toBeInTheDocument();
   expect(document.documentElement.classList.contains('dark')).toBe(theme === 'dark');
-  fireEvent.click(screen.getByRole('link', { name: 'Otevřít podání DPH' }));
-  expect(await screen.findByText('PUSH /vat-filings')).toBeInTheDocument();
   const aside = screen.getByRole('complementary');
-  const sidebarLink = within(aside).getByRole('link', { name: 'Exporty' });
+  expect(within(aside).getByRole('link', { name: 'Nastavení' })).toHaveAttribute('aria-current', 'page');
+  expect(within(aside).queryByRole('link', { name: /Export/ })).not.toBeInTheDocument();
+  const sidebarLink = within(aside).getByRole('link', { name: 'DPH' });
   let link = sidebarLink;
   if (width < 1024) {
     fireEvent.click(screen.getByRole('button', { name: 'Více' }));
-    link = screen.getAllByRole('link', { name: 'Exporty' }).find(item => item !== sidebarLink)!;
+    link = screen.getAllByRole('link', { name: 'DPH' }).find(item => item !== sidebarLink)!;
   }
-  expect(link).toHaveAttribute('aria-current', 'page');
   fireEvent.click(link);
-  expect(await screen.findByText('PUSH /exports')).toBeInTheDocument();
-  expect(screen.getAllByRole('link', { name: 'Exporty' })).toHaveLength(1);
+  expect(await screen.findByText('PUSH /vat-filings')).toBeInTheDocument();
+  expect(await screen.findByText('Odhad k úhradě')).toBeVisible();
+  expect(sidebarLink).toHaveAttribute('aria-current', 'page');
+  expect(screen.queryByRole('button', { name: 'Stáhnout ZIP' })).not.toBeInTheDocument();
+  expect(screen.getByRole('button', { name: 'Přehled' })).toHaveAttribute('aria-current', 'page');
+  const period = screen.getByRole('combobox', { name: 'Období' });
+  fireEvent.change(period, { target: { value: '2026-05' } });
+  fireEvent.click(screen.getByRole('button', { name: 'Kontrola období' }));
+  expect(await screen.findByRole('radio', { name: 'Květen 2026' })).toBeChecked();
+  expect(sidebarLink).toHaveAttribute('aria-current', 'page');
 });

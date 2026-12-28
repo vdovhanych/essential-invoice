@@ -1,10 +1,8 @@
-import { Link } from 'react-router-dom';
 import { useId, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
-import { Archive, ArrowRight, Check, Download, FileCheck2, LoaderCircle } from 'lucide-react';
+import { Archive, Check, Download, LoaderCircle } from 'lucide-react';
 import { toast } from 'sonner';
 import { api } from '../utils/api';
-import { useAuth } from '../context/AuthContext';
 
 const localDate = (d: Date) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
 function periods(now: Date) {
@@ -18,10 +16,7 @@ function periods(now: Date) {
   ];
 }
 export default function AccountantExport() {
-  const { user } = useAuth();
-  const showVatFilings = user?.vatPayer === true || user?.vatFilingStatus === 'payer' || user?.vatFilingStatus === 'identified';
   const { t } = useTranslation('invoices');
-  const { t: tVat } = useTranslation('vat');
   const id = useId();
   const [presets] = useState(() => periods(new Date()));
   const [from, setFrom] = useState(presets[0].from);
@@ -56,31 +51,12 @@ export default function AccountantExport() {
       setBusy(false);
     }
   }
-  return <div className="mx-auto max-w-4xl space-y-5">
-    <h1 className="text-2xl font-bold tracking-[-0.02em] text-text">{t('common:nav.exports')}</h1>
-    {showVatFilings && <section className="card border-accent/30" aria-labelledby={`${id}-vat-title`}>
-      <div className="flex items-start gap-3">
-        <div className="rounded-xl bg-accent-tint p-2.5 text-accent shrink-0"><FileCheck2 className="h-5 w-5" aria-hidden="true" /></div>
-        <div className="min-w-0 flex-1">
-          <h2 id={`${id}-vat-title`} className="text-base font-semibold text-text">{tVat('title')}</h2>
-          <p className="mt-1 text-sm text-text-muted">{t('export.vatDescription')}</p>
-        </div>
-        <span className="badge bg-accent-tint text-accent shrink-0">XML</span>
-      </div>
-      <div className="mt-5 flex flex-col sm:flex-row sm:items-center gap-4">
-        <p className="text-xs leading-relaxed text-text-muted flex-1">{t('export.vatHint')}</p>
-        <Link className="btn btn-primary inline-flex min-h-11 w-full sm:w-auto shrink-0 items-center justify-center gap-2 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent" to="/vat-filings">
-          {t('export.openVat')}<ArrowRight className="h-4 w-4" aria-hidden="true" />
-        </Link>
-      </div>
-    </section>}
-
+  return (
     <section className="card" aria-labelledby={`${id}-zip-title`}>
       <div className="flex items-start gap-3">
         <div className="rounded-xl bg-surface-sunken p-2.5 text-text-secondary shrink-0"><Archive className="h-5 w-5" aria-hidden="true" /></div>
         <div className="min-w-0 flex-1">
-          <h2 id={`${id}-zip-title`} className="text-base font-semibold text-text">{t('export.title')}</h2>
-          <p className="mt-1 text-sm text-text-muted">{t('export.description')}</p>
+          <h2 id={`${id}-zip-title`} className="text-base font-semibold text-text">{t('export.contents')}</h2>
         </div>
         <span className="badge bg-surface-sunken text-text-secondary shrink-0">ZIP</span>
       </div>
@@ -163,10 +139,5 @@ export default function AccountantExport() {
         {busy && <p role="status" className="mt-3 text-xs text-text-muted">{t('export.preparingHint')}</p>}
       </form>
     </section>
-    {!showVatFilings && (
-      <Link to="/vat-filings?section=profile" className="inline-flex min-h-11 items-center gap-2 text-sm text-accent-link underline">
-        {t('profile:company.vatRegistration')} <ArrowRight className="h-4 w-4" aria-hidden="true" />
-      </Link>
-    )}
-  </div>;
+  );
 }

@@ -4,6 +4,8 @@ import { BrowserRouter } from 'react-router-dom';
 import CommandPalette from './CommandPalette';
 
 const mockNavigate = vi.fn();
+let vatPayer = true;
+vi.mock('../context/AuthContext', () => ({ useAuth: () => ({ user: { vatPayer } }) }));
 vi.mock('react-router-dom', async () => {
   const actual = await vi.importActual<typeof import('react-router-dom')>('react-router-dom');
   return { ...actual, useNavigate: () => mockNavigate };
@@ -18,6 +20,7 @@ vi.mock('lucide-react', () => {
   const icon = (name: string) => () => <span data-testid={`${name}-icon`} />;
   return {
     Download: icon('download'),
+    FileCheck2: icon('filecheck'),
     Search: icon('search'),
     FileText: icon('filetext'),
     FilePlus: icon('fileplus'),
@@ -66,6 +69,7 @@ function renderPalette(open = true) {
 describe('CommandPalette', () => {
   beforeEach(() => {
     vi.clearAllMocks();
+    vatPayer = true;
     mockGet.mockReset();
     mockGet.mockImplementation((url: string) => {
       if (url === '/invoices') return Promise.resolve(invoices);
@@ -91,14 +95,26 @@ describe('CommandPalette', () => {
     expect(screen.getByText('Akce')).toBeInTheDocument();
   });
 
-  it('opens Exports from a keyboard search', async () => {
+  it.each([
+    ['>export', 'Export pro účetní', '/settings/exports'],
+    ['>dph', 'DPH', '/vat-filings'],
+  ])('opens %s from a keyboard search', async (query, label, route) => {
     renderPalette();
     await screen.findByText(/2026-041/);
     const input = screen.getByRole('textbox');
-    fireEvent.change(input, { target: { value: '>export' } });
-    expect(screen.getByText('Exporty')).toBeInTheDocument();
+    fireEvent.change(input, { target: { value: query } });
+    expect(screen.getByText(label)).toBeInTheDocument();
     fireEvent.keyDown(input, { key: 'Enter' });
-    expect(mockNavigate).toHaveBeenCalledWith('/exports');
+    expect(mockNavigate).toHaveBeenCalledWith(route);
+  });
+
+  it('keeps the accountant export available to nonpayers without offering VAT', async () => {
+    vatPayer = false;
+    renderPalette();
+    await screen.findByText(/2026-041/);
+    fireEvent.change(screen.getByRole('textbox'), { target: { value: '>' } });
+    expect(screen.queryByText('DPH')).not.toBeInTheDocument();
+    expect(screen.getByText('Export pro účetní')).toBeVisible();
   });
 
   it('filters invoices and contacts by query', async () => {

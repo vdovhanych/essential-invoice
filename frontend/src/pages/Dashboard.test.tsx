@@ -21,7 +21,8 @@ vi.mock('lucide-react', () => ({
 }));
 
 vi.mock('../context/AuthContext', () => ({
-  useAuth: () => ({ user: { name: 'Jan Novák', companyIco: '12345678' } }),
+  useAuth: () => ({ user: { name: 'Jan Novák', companyIco: '12345678', vatPayer: true,
+    vatFilingStatus: 'payer', vatFilingFrequency: 'monthly', vatFilingEffectiveFrom: '2026-01-01' } }),
 }));
 
 const year = new Date().getFullYear();
@@ -75,6 +76,13 @@ describe('Dashboard', () => {
   beforeEach(() => {
     vi.clearAllMocks();
     mockGet.mockResolvedValue(baseData);
+  });
+
+  it('leaves the main dashboard free of VAT requests and balances even for a payer', async () => {
+    renderPage();
+    await screen.findByText(/255\s?000/);
+    expect(mockGet).not.toHaveBeenCalledWith(expect.stringContaining('/vat-filings'));
+    expect(screen.queryByText('Přehled DPH')).not.toBeInTheDocument();
   });
 
   it('renders the hero outstanding figure with the awaiting sub-line', async () => {

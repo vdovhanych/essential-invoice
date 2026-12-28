@@ -1,9 +1,11 @@
+import { useAuth } from '../context/AuthContext';
+import { showVatNavigation } from '../utils/invoiceVat';
 import { useState, useEffect, useMemo, useRef, useCallback } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { useTranslation } from 'react-i18next';
 import { api } from '../utils/api';
 import { formatCurrency, getStatusLabel, getStatusColor, getInitials } from '../utils/format';
-import { Search, Download, FileText, FilePlus, Users, UserPlus, Receipt, Settings, LayoutDashboard } from 'lucide-react';
+import { Search, Download, FileCheck2, FileText, FilePlus, Users, UserPlus, Receipt, Settings, LayoutDashboard } from 'lucide-react';
 
 interface PaletteInvoice {
   id: string;
@@ -35,6 +37,8 @@ interface CommandPaletteProps {
 
 export default function CommandPalette({ open, onClose }: CommandPaletteProps) {
   const { t } = useTranslation('common');
+  const { user } = useAuth();
+  const showVat = showVatNavigation(user);
   const navigate = useNavigate();
   const [query, setQuery] = useState('');
   const [selectedIndex, setSelectedIndex] = useState(0);
@@ -170,7 +174,8 @@ export default function CommandPalette({ open, onClose }: CommandPaletteProps) {
       actionRow('act-new-expense', Receipt, t('palette.newExpense'), '/expenses/new'),
       actionRow('act-contacts', Users, t('palette.goContacts'), '/clients'),
       actionRow('act-dashboard', LayoutDashboard, t('palette.goDashboard'), '/'),
-      actionRow('act-exports', Download, t('nav.exports'), '/exports'),
+      ...(showVat ? [actionRow('act-vat', FileCheck2, t('nav.vat'), '/vat-filings')] : []),
+      actionRow('act-exports', Download, t('invoices:export.title'), '/settings/exports'),
       actionRow('act-settings', Settings, t('palette.goSettings'), '/settings'),
     ];
 
@@ -199,7 +204,7 @@ export default function CommandPalette({ open, onClose }: CommandPaletteProps) {
     result.push(...matchedActions);
 
     return result;
-  }, [query, invoices, clients, go, t]);
+  }, [query, invoices, clients, go, t, showVat]);
 
   // Clamp selection when the list changes
   useEffect(() => {

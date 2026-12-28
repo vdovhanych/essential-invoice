@@ -6,11 +6,13 @@ import Settings from './Settings';
 // Mock the API
 const mockGet = vi.fn();
 const mockPut = vi.fn();
+const mockDownload = vi.fn();
 
 vi.mock('../utils/api', () => ({
   api: {
     get: (...args: unknown[]) => mockGet(...args),
     put: (...args: unknown[]) => mockPut(...args),
+    download: (...args: unknown[]) => mockDownload(...args),
     post: vi.fn()
   }
 }));
@@ -214,8 +216,6 @@ describe('Settings Component', () => {
       expect(index.getByRole('link', { name: /Firemní údaje/ })).toHaveAttribute('href', '/profile/company');
       expect(index.getByRole('link', { name: /Výchozí hodnoty faktur/ })).toHaveAttribute('href', '/settings/invoicing');
 
-      expect(screen.queryByRole('link', { name: 'Exporty' })).not.toBeInTheDocument();
-
       // Trailing values summarise state without opening anything
       expect(index.getByText('21 % · 14 dní')).toBeInTheDocument();
       expect(index.getByText('Připojeno')).toBeInTheDocument();
@@ -238,4 +238,20 @@ describe('Settings Component', () => {
       expect(screen.queryByRole('button', { name: /uložit nastavení/i })).not.toBeInTheDocument();
     });
   });
+});
+
+it('opens accountant exports from the settings index and downloads without saving settings', async () => {
+  vi.clearAllMocks();
+  mockGet.mockResolvedValue(defaultSettings);
+  mockDownload.mockResolvedValue(undefined);
+  renderAt('/settings');
+  const index = await screen.findByTestId('settings-index');
+  fireEvent.click(within(index).getByRole('link', { name: 'Export pro účetní' }));
+  const download = await screen.findByRole('button', { name: 'Stáhnout ZIP' });
+  expect(screen.queryByRole('link', { name: /podání DPH/i })).not.toBeInTheDocument();
+  expect(download.closest('form')?.parentElement?.closest('form')).toBeNull();
+  fireEvent.click(download);
+  await waitFor(() => expect(mockDownload).toHaveBeenCalled());
+  expect(mockPut).not.toHaveBeenCalled();
+  expect(screen.queryByRole('button', { name: 'Uložit změny' })).not.toBeInTheDocument();
 });
