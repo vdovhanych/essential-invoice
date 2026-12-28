@@ -21,9 +21,18 @@
 - Check that bank notification email filter is correct
 - Ensure email is marked as unread in inbox
 
-**Database connection errors:**
-- Wait for database to be healthy before backend starts
-- Check `docker compose logs db`
+**Backend restarts with `ECONNREFUSED 127.0.0.1:5432`**
+
+Inside the backend container, loopback points to the backend itself. The default stack connects to PostgreSQL at `db:5432`. Keep `DB_HOST=localhost` in `backend/.env` for Bun on the host. Run the following from the repository root to check the database and recreate the backend with the current configuration.
+
+```bash
+docker compose ps db
+docker compose logs --tail=30 db
+docker compose up -d --build backend
+docker compose logs --tail=30 backend
+```
+
+Recreating the backend preserves the PostgreSQL data volume.
 
 ## Viewing Logs
 

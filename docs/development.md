@@ -12,7 +12,8 @@
 Agents should read [AGENTS.md](../AGENTS.md) for the shared repository instructions. `CLAUDE.md` points to that file so the guidance stays in sync.
 
 **Important:** For local development, the frontend runs on port 5173 (Vite default).
-Compose reads the root `.env`; direct Bun commands from `backend/` use `backend/.env`.
+Run Compose from the repository root so it reads the root `.env`. Direct Bun commands from `backend/` use `backend/.env`.
+For example, with `DB_PORT=15432` in both files, Bun connects to `localhost:15432` and the default Compose backend connects to `db:5432`.
 
 1. Create a root `.env` from `.env.example` if it does not exist and configure database credentials, then start the database:
 ```bash

@@ -34,8 +34,10 @@ services:
       NODE_ENV: production
       AI_ALLOWED_BASE_URLS: ${AI_ALLOWED_BASE_URLS:-}
       PORT: ${BACKEND_PORT:-3001}
-      DB_HOST: ${DB_HOST:-db}
-      DB_PORT: ${DB_PORT:-5432}
+      # Use the service endpoint even when Compose reads backend/.env for local Bun.
+      # DB_PORT only changes the host side of the db port mapping above.
+      DB_HOST: db
+      DB_PORT: "5432"
       DB_NAME: ${DB_NAME:-essential_invoice}
       DB_USER: ${DB_USER:-postgres}
       DB_PASSWORD: ${DB_PASSWORD:-postgres}

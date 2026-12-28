@@ -6,8 +6,8 @@ Copy `.env.example` to `.env` in the project root and configure:
 
 | Variable | Default | Description |
 |----------|---------|-------------|
-| `DB_HOST` | `db` | PostgreSQL host |
-| `DB_PORT` | `5432` | PostgreSQL port |
+| `DB_HOST` | `db` | PostgreSQL host for production Compose. Use `localhost` for direct Bun development. The default Compose backend always uses the `db` service. |
+| `DB_PORT` | `5432` | Host port published by the default Compose stack. Its backend connects internally on 5432. Direct Bun and production Compose use this value as the connection port. |
 | `DB_NAME` | `essential_invoice` | Database name |
 | `DB_USER` | `postgres` | Database user |
 | `DB_PASSWORD` | `postgres` | Database password |
