@@ -344,7 +344,7 @@ docker exec essential-vat-validation createdb -U postgres essential_vat_test
 docker stop essential-vat-validation
 ```
 
-No persistent volume is attached. The test initializes a fresh schema, simulates the previous schema, inserts a supplier-rounded legacy expense, migrates twice, checks unchanged historical totals and unknown deduction metadata, and verifies the database rejects updates to saved XML. Recreate the disposable database/container before running this test again. The ordinary full suite skips this integration test when its environment variable is absent.
+No persistent volume is attached. The test initializes a fresh schema, simulates the previous schema, inserts a supplier-rounded legacy expense, migrates twice, checks unchanged historical totals and unknown deduction metadata, and verifies the database rejects updates to saved XML. It upgrades a pre-status version, checks archive and restore, verifies submission ordering and deletion rules, races marking a draft against deletion and checks account erasure. Recreate the disposable database/container before running this test again. The ordinary full suite skips this integration test when its environment variable is absent.
 
 ### Shared PostgreSQL integration CI
 
