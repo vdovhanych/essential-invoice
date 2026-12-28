@@ -174,7 +174,7 @@ All `/api/vat-filings` routes require authentication and operate only on the cur
 | `PUT /api/vat-filings/expenses/:id/breakdown` | Save `{ buckets, fingerprint }`; requires sums to match existing base/tax/total exactly. |
 | `GET /api/vat-filings/exchange-rate?date=YYYY-MM-DD` | Existing CNB EUR/CZK service, for an explicitly selected tax date. |
 | `POST /api/vat-filings/review` | Calculate and validate `{ period, type, mode }`. Returns `review`, `applicability`, `snapshotHash`, `previousId`, `previousSubmittedOn`, `changed` and `changes`. |
-| `POST /api/vat-filings/versions` | Same parameters plus preview `snapshotHash`. Revalidates, saves a draft and returns 201 with `id`, `created_at` and status fields. |
+| `POST /api/vat-filings/versions` | Same parameters plus preview `snapshotHash`. Revalidates, saves a draft and returns HTTP 201 with `id`, `created_at`, `period`, `filing_type`, `filing_mode`, `schema_version` and status fields (`status: "draft"`). |
 | `GET /api/vat-filings/versions` | List all the owner's versions, including archived versions. |
 | `GET /api/vat-filings/versions/:id` | Saved taxpayer/document snapshot, calculation, validation and status fields. |
 | `GET /api/vat-filings/versions/:id/xml` | Original stored UTF-8 bytes for any status, `application/xml`, attachment, `Cache-Control: private, no-store`. |

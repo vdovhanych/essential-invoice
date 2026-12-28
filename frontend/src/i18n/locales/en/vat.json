@@ -81,6 +81,7 @@
   "profileChanged": "Taxpayer settings changed.",
   "generate": "Save new version and download XML",
   "exportSaved": "Draft saved. Import and check the XML in EPO.",
+  "draftDownloadFailed": "Draft saved. The download failed. Select “Download XML” on the saved draft to try again.",
   "historyHint": "Versions without a recorded submission appear as drafts, including older exports. Mark a version as submitted after filing it in EPO. Archived submissions remain available for comparison.",
   "history": {
     "active": "Active",

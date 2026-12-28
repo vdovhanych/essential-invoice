@@ -81,6 +81,7 @@
   "profileChanged": "Údaje subjektu se změnily.",
   "generate": "Uložit novou verzi a stáhnout XML",
   "exportSaved": "Koncept uložen. Importujte a zkontrolujte XML v EPO.",
+  "draftDownloadFailed": "Koncept je uložený. XML se nepodařilo stáhnout. V seznamu zvolte „Stáhnout XML“.",
   "historyHint": "Verze bez zaznamenaného podání jsou koncepty, včetně starších exportů. Po podání v EPO označte příslušnou verzi jako podanou. Archivace ji zachová i pro porovnání.",
   "history": {
     "active": "Aktivní",

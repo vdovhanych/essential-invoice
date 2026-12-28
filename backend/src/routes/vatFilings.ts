@@ -518,7 +518,8 @@ vatFilingRouter.post('/versions', async (req: AuthRequest, res) => {
         return { status: 422, error: 'xml_invalid', validation };
       const value = await db.query(
         `INSERT INTO vat_filing_versions(user_id,period,filing_type,filing_mode,schema_version,snapshot,snapshot_hash,calculation,validation,xml)
-        VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10) RETURNING id, created_at, ${versionState}`,
+        VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10)
+        RETURNING id, created_at, period, filing_type, filing_mode, schema_version, ${versionState}`,
         [
           req.userId,
           params.period,
@@ -537,8 +538,10 @@ vatFilingRouter.post('/versions', async (req: AuthRequest, res) => {
           xml,
         ],
       );
-      return { status: 201, ...value.rows[0] };
+      // Keep the draft's status separate from the HTTP response code.
+      return { version: value.rows[0] };
     });
+    if ('version' in saved) return res.status(201).json(saved.version);
     res.status(saved.status).json(saved);
   } catch {
     fail(res);
