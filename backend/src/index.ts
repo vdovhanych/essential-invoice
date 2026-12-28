@@ -1,7 +1,7 @@
 import { vatFilingRouter } from './routes/vatFilings';
 import express from 'express';
 import cors from 'cors';
-import rateLimit from 'express-rate-limit';
+import { rateLimit } from 'express-rate-limit';
 import { authRouter } from './routes/auth';
 import { clientRouter } from './routes/clients';
 import { invoiceRouter } from './routes/invoices';

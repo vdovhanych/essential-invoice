@@ -29,6 +29,8 @@ docker compose up -d
 
 5. Access the application at `http://localhost:8080`
 
+The default stack connects the backend to the bundled PostgreSQL service at `db:5432`. If you previously used `DB_HOST` to point this stack at a separate database, set the backend's `DB_HOST` and `DB_PORT` in a Compose override before recreating it. The production Compose file continues to accept both variables directly.
+
 ### Production
 
 Use the production compose file:

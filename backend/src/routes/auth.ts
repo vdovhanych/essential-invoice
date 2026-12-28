@@ -4,7 +4,7 @@ import bcrypt from 'bcryptjs';
 import jwt from 'jsonwebtoken';
 import crypto from 'crypto';
 import multer from 'multer';
-import rateLimit from 'express-rate-limit';
+import { rateLimit } from 'express-rate-limit';
 import { normalizeLogo, storedLogo } from '../utils/logo';
 import { query } from '../db/init';
 import { authenticateToken, AuthRequest } from '../middleware/auth';
