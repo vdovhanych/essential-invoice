@@ -397,12 +397,34 @@ export async function initializeDatabase() {
         xml TEXT NOT NULL,
         created_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP
       );
+      -- A download says nothing about submission. Existing exports remain unconfirmed.
+      ALTER TABLE vat_filing_versions ADD COLUMN IF NOT EXISTS submitted_on DATE;
+      ALTER TABLE vat_filing_versions ADD COLUMN IF NOT EXISTS submission_recorded_at TIMESTAMPTZ;
+      ALTER TABLE vat_filing_versions ADD COLUMN IF NOT EXISTS archived_at TIMESTAMPTZ;
       CREATE INDEX IF NOT EXISTS idx_vat_versions_user_period ON vat_filing_versions(user_id, period, created_at);
+      CREATE INDEX IF NOT EXISTS idx_vat_versions_submitted ON vat_filing_versions
+        (user_id, period, filing_type, submitted_on DESC, submission_recorded_at DESC, id DESC)
+        WHERE submitted_on IS NOT NULL;
       CREATE OR REPLACE FUNCTION reject_vat_version_update() RETURNS trigger AS $immutable$
-      BEGIN RAISE EXCEPTION 'VAT export versions are immutable'; END; $immutable$ LANGUAGE plpgsql;
+      BEGIN
+        IF TG_OP = 'DELETE' THEN
+          -- Allow removing active drafts and preserve the user deletion cascade.
+          IF (OLD.submitted_on IS NULL AND OLD.archived_at IS NULL)
+             OR NOT EXISTS (SELECT 1 FROM users WHERE id = OLD.user_id) THEN
+            RETURN OLD;
+          END IF;
+        END IF;
+        RAISE EXCEPTION 'VAT export versions are immutable';
+      END; $immutable$ LANGUAGE plpgsql;
       DROP TRIGGER IF EXISTS vat_version_immutable ON vat_filing_versions;
-      CREATE TRIGGER vat_version_immutable BEFORE UPDATE ON vat_filing_versions
+      CREATE TRIGGER vat_version_immutable
+        BEFORE DELETE OR UPDATE OF id, user_id, period, filing_type, filing_mode, schema_version,
+          snapshot, snapshot_hash, calculation, validation, xml, created_at ON vat_filing_versions
         FOR EACH ROW EXECUTE FUNCTION reject_vat_version_update();
+      DROP TRIGGER IF EXISTS vat_submission_immutable ON vat_filing_versions;
+      CREATE TRIGGER vat_submission_immutable BEFORE UPDATE OF submitted_on, submission_recorded_at ON vat_filing_versions
+        FOR EACH ROW WHEN (OLD.submitted_on IS NOT NULL OR OLD.archived_at IS NOT NULL)
+        EXECUTE FUNCTION reject_vat_version_update();
 
       -- Exchange rates cache table
       CREATE TABLE IF NOT EXISTS exchange_rates (

@@ -1,5 +1,5 @@
 import { beforeEach, expect, it, vi } from 'vitest';
-import { fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { MemoryRouter } from 'react-router-dom';
 import VatFilings from './VatFilings';
 import { api } from '../utils/api';
@@ -8,7 +8,7 @@ vi.mock('../context/AuthContext', () => ({
   useAuth: () => ({ refreshUser: async () => {} }),
 }));
 vi.mock('../utils/api', () => ({
-  api: { get: vi.fn(), post: vi.fn(), put: vi.fn(), download: vi.fn() },
+  api: { get: vi.fn(), post: vi.fn(), put: vi.fn(), delete: vi.fn(), download: vi.fn() },
 }));
 const review = {
   period: '2026-08',
@@ -231,6 +231,108 @@ it('offers a saved version download without recalculating current documents', as
   );
   expect(api.post).not.toHaveBeenCalled();
 });
+const draft = {
+  id: 'draft-id', period: '2026-08', filing_type: 'DPHDP3', filing_mode: 'original',
+  schema_version: '03.01.03', created_at: '2024-12-31T23:15:00Z', status: 'draft', submitted_on: null,
+};
+
+function openHistory(versions: object[] = [draft]) {
+  HTMLDialogElement.prototype.showModal = function () { this.setAttribute('open', ''); };
+  HTMLDialogElement.prototype.close = function () { this.removeAttribute('open'); };
+  vi.mocked(api.get).mockImplementation(async path => {
+    if (path.endsWith('/versions')) return versions;
+    if (path.endsWith('/workspace')) return { profile: null, documents: [], vatPayer: false };
+    return { offices: [], branches: [], countries: [] };
+  });
+  render(<MemoryRouter initialEntries={['/vat-filings?section=versions']}><VatFilings /></MemoryRouter>);
+}
+
+it('records a submission date manually, removes deletion and preserves submission when archived and restored', async () => {
+  openHistory();
+  vi.mocked(api.post)
+    .mockResolvedValueOnce({ status: 'submitted', submitted_on: '2025-01-02' })
+    .mockResolvedValueOnce({ status: 'archived', submitted_on: '2025-01-02' })
+    .mockResolvedValueOnce({ status: 'submitted', submitted_on: '2025-01-02' });
+  fireEvent.click(await screen.findByRole('button', { name: 'Mark as submitted' }));
+  const dialog = within(screen.getByRole('dialog'));
+  const date = dialog.getByLabelText('Submission date');
+  expect(date).toHaveAttribute('min', '2025-01-01');
+  expect(date).toHaveAttribute('max');
+  fireEvent.change(date, { target: { value: '2025-01-02' } });
+  expect(api.post).not.toHaveBeenCalled();
+  fireEvent.click(dialog.getByRole('button', { name: 'Confirm submission' }));
+  expect(await screen.findByText('Submitted')).toBeVisible();
+  expect(api.post).toHaveBeenCalledWith('/vat-filings/versions/draft-id/mark-submitted', { submittedOn: '2025-01-02' });
+  expect(screen.queryByRole('button', { name: 'Delete draft' })).not.toBeInTheDocument();
+  fireEvent.click(screen.getByRole('button', { name: 'Archive' }));
+  expect(await screen.findByText('All saved versions are in the archive.')).toBeVisible();
+  fireEvent.click(screen.getByRole('button', { name: 'Archive (1)' }));
+  expect(screen.getByText('Archived')).toBeVisible();
+  expect(screen.getByText(/Submitted on/)).toBeVisible();
+  expect(screen.queryByRole('button', { name: 'Delete draft' })).not.toBeInTheDocument();
+  fireEvent.click(screen.getByRole('button', { name: 'Restore' }));
+  expect(await screen.findByText('The archive is empty.')).toBeVisible();
+  fireEvent.click(screen.getByRole('button', { name: 'Active (1)' }));
+  expect(screen.getByText('Submitted')).toBeVisible();
+  expect(screen.queryByRole('button', { name: 'Delete draft' })).not.toBeInTheDocument();
+  expect(api.post).toHaveBeenNthCalledWith(2, '/vat-filings/versions/draft-id/archive', {});
+  expect(api.post).toHaveBeenNthCalledWith(3, '/vat-filings/versions/draft-id/restore', {});
+  expect(api.download).not.toHaveBeenCalled();
+});
+
+it('hides archived drafts by default, allows XML download there and requires restoring before deletion', async () => {
+  openHistory([{ ...draft, status: 'archived' }]);
+  fireEvent.click(await screen.findByRole('button', { name: 'Archive (1)' }));
+  expect(screen.queryByRole('button', { name: 'Delete draft' })).not.toBeInTheDocument();
+  expect(screen.queryByRole('button', { name: 'Mark as submitted' })).not.toBeInTheDocument();
+  fireEvent.click(screen.getByRole('button', { name: 'Download XML' }));
+  await waitFor(() => expect(api.download).toHaveBeenCalledWith('/vat-filings/versions/draft-id/xml', expect.any(String)));
+  await waitFor(() => expect(screen.getByRole('button', { name: 'Restore' })).toBeEnabled());
+  vi.mocked(api.post).mockResolvedValueOnce(draft);
+  fireEvent.click(screen.getByRole('button', { name: 'Restore' }));
+  fireEvent.click(await screen.findByRole('button', { name: 'Active (1)' }));
+  expect(screen.getByRole('button', { name: 'Delete draft' })).toBeVisible();
+});
+
+it('cancels the deletion dialog and only deletes the selected draft after confirmation', async () => {
+  await i18n.changeLanguage('cs');
+  openHistory([draft, { ...draft, id: 'other', period: '2026-09' }]);
+  const [remove] = await screen.findAllByRole('button', { name: 'Smazat koncept' });
+  fireEvent.click(remove);
+  expect(screen.getByRole('dialog')).toHaveTextContent('2026-08');
+  fireEvent.click(screen.getByRole('button', { name: 'Zrušit' }));
+  expect(api.delete).not.toHaveBeenCalled();
+  fireEvent.click(remove);
+  vi.mocked(api.delete).mockResolvedValueOnce(null);
+  fireEvent.click(screen.getByRole('button', { name: 'Trvale smazat' }));
+  await waitFor(() => expect(screen.getAllByRole('article')).toHaveLength(1));
+  expect(screen.getByRole('article')).toHaveTextContent('2026-09');
+  expect(api.delete).toHaveBeenCalledExactlyOnceWith('/vat-filings/versions/draft-id', { confirm: true });
+});
+
+it('keeps the record and offers a reload on a concurrent submission', async () => {
+  openHistory();
+  vi.mocked(api.delete).mockRejectedValueOnce(new Error('version_state'));
+  fireEvent.click(await screen.findByRole('button', { name: 'Delete draft' }));
+  fireEvent.click(screen.getByRole('button', { name: 'Delete permanently' }));
+  expect(await screen.findByRole('alert')).toHaveTextContent('The version status changed');
+  expect(screen.getByRole('article')).toHaveTextContent('2026-08');
+  expect(screen.getByRole('button', { name: 'Reload current data' })).toBeEnabled();
+});
+
+it('identifies the submitted comparison, shows removed documents and downloads that exact version', async () => {
+  vi.mocked(api.post).mockResolvedValue({
+    review, previousId: 'submitted-id', previousSubmittedOn: '2026-09-10', changed: true,
+    changes: { profile: true, documents: ['missing'], removed: [{ id: 'missing', number: 'INV-123' }] },
+  });
+  render(<MemoryRouter initialEntries={['/vat-filings?section=review']}><VatFilings /></MemoryRouter>);
+  fireEvent.click(await screen.findByRole('button', { name: 'Calculate and validate' }));
+  expect(await screen.findByText(/Comparison with the last version submitted on/)).toBeVisible();
+  expect(screen.getByText(/Document INV-123/)).toBeVisible();
+  fireEvent.click(screen.getByRole('button', { name: 'Download last submitted XML' }));
+  await waitFor(() => expect(api.download).toHaveBeenCalledWith('/vat-filings/versions/submitted-id/xml', expect.any(String)));
+});
+
 it('renders Czech labels and allows URL navigation to the taxpayer form', async () => {
   await i18n.changeLanguage('cs');
   render(

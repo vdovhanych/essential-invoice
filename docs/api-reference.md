@@ -173,11 +173,19 @@ All `/api/vat-filings` routes require authentication and operate only on the cur
 | `PUT /api/vat-filings/documents/:direction/:id` | Save explicit tax review; direction is `issued` or `received`. Requires current source `fingerprint`. Received documents may include `buckets`; the breakdown and metadata are saved atomically against the updated fingerprint, preserving historical totals. |
 | `PUT /api/vat-filings/expenses/:id/breakdown` | Save `{ buckets, fingerprint }`; requires sums to match existing base/tax/total exactly. |
 | `GET /api/vat-filings/exchange-rate?date=YYYY-MM-DD` | Existing CNB EUR/CZK service, for an explicitly selected tax date. |
-| `POST /api/vat-filings/review` | Calculate and validate `{ period, type, mode }`, returning `review`, all-form `applicability`, `snapshotHash`, `previousId`, `changed`, and changed profile/document references. |
-| `POST /api/vat-filings/versions` | Same parameters plus preview `snapshotHash`; revalidate and persist a new immutable version; returns 201 with `id` and `created_at`. |
-| `GET /api/vat-filings/versions` | List saved versions for the current user. |
-| `GET /api/vat-filings/versions/:id` | Saved taxpayer/document snapshot, calculation and validation. |
-| `GET /api/vat-filings/versions/:id/xml` | Original stored UTF-8 bytes, `application/xml`, attachment, `Cache-Control: private, no-store`. |
+| `POST /api/vat-filings/review` | Calculate and validate `{ period, type, mode }`. Returns `review`, `applicability`, `snapshotHash`, `previousId`, `previousSubmittedOn`, `changed` and `changes`. |
+| `POST /api/vat-filings/versions` | Same parameters plus preview `snapshotHash`. Revalidates, saves a draft and returns 201 with `id`, `created_at` and status fields. |
+| `GET /api/vat-filings/versions` | List all the owner's versions, including archived versions. |
+| `GET /api/vat-filings/versions/:id` | Saved taxpayer/document snapshot, calculation, validation and status fields. |
+| `GET /api/vat-filings/versions/:id/xml` | Original stored UTF-8 bytes for any status, `application/xml`, attachment, `Cache-Control: private, no-store`. |
+| `POST /api/vat-filings/versions/:id/mark-submitted` | Record `{ submittedOn: "YYYY-MM-DD" }` on an active draft. The date must be between creation and today inclusive in Prague. |
+| `POST /api/vat-filings/versions/:id/archive` | Hide an active version and retain any recorded submission. |
+| `POST /api/vat-filings/versions/:id/restore` | Restore the previous draft or submitted status of an archived version. |
+| `DELETE /api/vat-filings/versions/:id` | Permanently delete an active draft with JSON body `{ "confirm": true }`. Returns 204. |
+
+Status changes return `id` and the status fields `status` (`draft`, `submitted`, `archived`), `submitted_on` (ISO date or null) and `archived_at` (timestamp or null). New and migrated versions have no recorded submission. Submission is a manual, one-way record. The original XML and its inputs stay fixed. Missing confirmation or an invalid date returns 400, an absent or foreign version returns 404 and a conflicting status returns 409 (`version_state`).
+
+The comparison selects the latest submission by `submitted_on`, then by recording time and ID, for the same owner, period and form across modes and archive states. Without one, `previousId`, `previousSubmittedOn`, `changed` and `changes` are null. Otherwise `changes.profile` tracks taxpayer details, `changes.documents` lists IDs added, changed or removed from the calculation and `changes.removed` includes the saved numbers of removed documents. Preview freshness still uses the entire source snapshot.
 
 `period` accepts `2026-01` through `2027-12` or `2026-Q1` through `2027-Q4`. `type` is `DPHDP3`, `DPHKH1` or `DPHSHV`. `mode` defaults to `original`; `replacement` is supported only for return/KH before the ordinary deadline. Unsupported subsequent/supplementary workflows cannot generate XML.
 

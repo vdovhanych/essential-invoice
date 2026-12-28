@@ -97,6 +97,83 @@ describe('VAT dashboard', () => {
   });
 });
 
+describe('VAT filing history', () => {
+  const versions = '/vat-filings/versions/';
+  const params = { period: '2026-08', type: 'DPHDP3' };
+  const submit = (submittedOn: string) => request(app).post(versions + id + '/mark-submitted').send({ submittedOn });
+
+  it('only compares with submissions of the same owner, form and period, including archived ones', async () => {
+    const before = await request(app).post('/vat-filings/review').send(params).expect(200);
+    expect(before.body).toMatchObject({ previousId: null, previousSubmittedOn: null, changed: null, changes: null });
+    const [sql, values] = mocks.dbQuery.mock.calls.find(([sql]) => sql.includes('FROM vat_filing_versions'))!;
+    expect(values).toEqual([user, params.period, params.type]);
+    expect(sql).toContain('user_id = $1 AND period = $2 AND filing_type = $3 AND submitted_on IS NOT NULL');
+    expect(sql).toContain('ORDER BY submitted_on DESC, submission_recorded_at DESC, id DESC');
+    expect(sql).not.toContain('archived_at IS NULL');
+  });
+
+  it('reports changed and removed documents and ignores an unrelated later period', async () => {
+    const removed = doc({ id: 'gone', number: 'INV-2' });
+    const previous = { id, submitted_on: '2026-09-10', profile, vat_payer: true, documents: [doc(), removed] };
+    mocks.dbQuery.mockImplementation(async (sql: string) => ({
+      rows: sql.includes('FROM vat_filing_versions') ? [previous] : [],
+    }));
+    mocks.load.mockResolvedValue({ ...snapshot, documents: [doc({ clientName: 'Updated' })] });
+    const result = await request(app).post('/vat-filings/review').send(params).expect(200);
+    expect(result.body).toMatchObject({
+      previousId: id, previousSubmittedOn: '2026-09-10', changed: true,
+      changes: { profile: false, documents: ['gone', 'i1'], removed: [{ id: 'gone', number: 'INV-2' }] },
+    });
+    const later = doc({ id: 'later', issueDate: '2026-11-01', deliveryDate: '2026-11-01', metadata: null });
+    mocks.load.mockResolvedValue({ ...snapshot, documents: [...previous.documents, later] });
+    const same = await request(app).post('/vat-filings/review').send(params).expect(200);
+    expect(same.body).toMatchObject({ changed: false, changes: { profile: false, documents: [] } });
+    expect(same.body.snapshotHash).not.toBe(result.body.snapshotHash);
+  });
+
+  it('rejects invalid and future submission dates and requires explicit delete confirmation', async () => {
+    for (const date of ['', '2025-02-29', '2099-12-31', '2026-01-01T10:00:00Z'])
+      await submit(date).expect(400);
+    await request(app).delete(versions + id).expect(400);
+    await request(app).delete(versions + id).send({ confirm: 'true' }).expect(400);
+    await request(app).post(versions + 'invalid/archive').expect(404);
+    expect(mocks.query).not.toHaveBeenCalled();
+  });
+
+  it('only marks active drafts, records a date once and rejects dates before creation', async () => {
+    mocks.query.mockResolvedValueOnce({ rows: [{ id, status: 'submitted', submitted_on: '2025-01-15' }] });
+    const response = await submit('2025-01-15').expect(200);
+    expect(response.body.status).toBe('submitted');
+    expect(mocks.query.mock.calls[0][1]).toEqual([id, user, '2025-01-15']);
+    expect(mocks.query.mock.calls[0][0]).toContain('AND submitted_on IS NULL AND archived_at IS NULL');
+    mocks.query.mockResolvedValueOnce({ rows: [] }).mockResolvedValueOnce({ rows: [{ created_on: '2025-01-15' }] });
+    expect((await submit('2025-01-14').expect(400)).body.error).toBe('submission_date');
+  });
+
+  it.each(['archive', 'restore', 'mark-submitted', 'delete'])('scopes %s to the owner and detects stale state', async op => {
+    const attempt = () => op === 'delete'
+      ? request(app).delete(versions + id).send({ confirm: true })
+      : request(app).post(versions + id + '/' + op).send({ submittedOn: '2025-02-01' });
+    mocks.query.mockResolvedValue({ rows: [] });
+    await attempt().set('x-test-user', other).expect(404);
+    for (const [sql, values] of mocks.query.mock.calls) {
+      expect(sql).toContain('WHERE id = $1 AND user_id = $2');
+      expect(values.slice(0, 2)).toEqual([id, other]);
+    }
+    mocks.query.mockResolvedValueOnce({ rows: [] }).mockResolvedValueOnce({ rows: [{ created_on: '2025-01-01' }] });
+    expect((await attempt().expect(409)).body.error).toBe('version_state');
+  });
+
+  it('permanently deletes only a confirmed active draft', async () => {
+    mocks.query.mockResolvedValue({ rows: [{ id }] });
+    await request(app).delete(versions + id).send({ confirm: true }).expect(204);
+    expect(mocks.query).toHaveBeenCalledWith(
+      expect.stringContaining('WHERE id = $1 AND user_id = $2 AND submitted_on IS NULL AND archived_at IS NULL RETURNING id'),
+      [id, user],
+    );
+  });
+});
+
 describe('user-scoped immutable VAT exports', () => {
   it('stores the exact validated XML and a consistent snapshot in one transaction', async () => {
     mocks.dbQuery.mockImplementation(async (sql: string) => ({

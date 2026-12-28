@@ -19,10 +19,11 @@ import { Link, useSearchParams } from 'react-router-dom';
 import { useTranslation } from 'react-i18next';
 import { toast } from 'sonner';
 import { api } from '../utils/api';
-import { formatCurrency, formatDate, formatDateTime } from '../utils/format';
+import { formatCurrency, formatDate } from '../utils/format';
 import { SettingsGroup, SettingsRow } from '../components/SettingsList';
 import StickySaveBar from '../components/StickySaveBar';
 import ExpenseVatEditor from '../components/ExpenseVatEditor';
+import VatVersions, { type VatVersion, type VersionAction } from '../components/VatVersions';
 import VatDashboard from '../components/VatDashboard';
 import { pragueDate, showVatNavigation } from '../utils/invoiceVat';
 import VatPeriodPicker from '../components/VatPeriodPicker';
@@ -58,16 +59,13 @@ type ReviewData = {
   review: FilingReview;
   snapshotHash: string;
   previousId: string | null;
+  previousSubmittedOn: string | null;
   changed: boolean | null;
-  changes: { profile: boolean; documents: string[] } | null;
-};
-type Version = {
-  id: string;
-  period: string;
-  filing_type: FilingType;
-  filing_mode: string;
-  schema_version: string;
-  created_at: string;
+  changes: {
+    profile: boolean;
+    documents: string[];
+    removed: { id: string; number: string }[];
+  } | null;
 };
 type Lists = {
   activities?: { c_nace: string; naz_nace: string }[];
@@ -182,7 +180,7 @@ function FilingWorkspace({ showOverview }: { showOverview: boolean }) {
     countries: [],
   });
   const [profile, setProfile] = useState<FilingProfile>(blankProfile);
-  const [versions, setVersions] = useState<Version[]>([]);
+  const [versions, setVersions] = useState<VatVersion[]>([]);
   const [period, setPeriod] = useState('');
   const [type, setType] = useState<FilingType>('DPHDP3');
   const [mode, setMode] = useState('original');
@@ -257,6 +255,7 @@ function FilingWorkspace({ showOverview }: { showOverview: boolean }) {
     setWorkspace(data);
     setProfile(prefillFilingProfile(data.profile, data.profileDefaults));
     setVersions(history);
+    setSavedDetail(null);
     setLists(codes);
     setPeriod((current) => {
       const requested = current || params.get('period') || '';
@@ -300,6 +299,28 @@ function FilingWorkspace({ showOverview }: { showOverview: boolean }) {
       setBusy(false);
     }
   }
+  function downloadVersion(id: string, type: string, period: string) {
+    return action(() => api.download(
+      `${endpoint}/versions/${id}/xml`, `${type}-${period}-${id}.xml`,
+    ));
+  }
+
+  function changeVersion(version: VatVersion, op: VersionAction, submittedOn?: string) {
+    void action(async () => {
+      const url = `${endpoint}/versions/${version.id}`;
+      if (op === 'delete') {
+        await api.delete(url, { confirm: true });
+        setVersions(current => current.filter(v => v.id !== version.id));
+      } else {
+        const updated = await api.post(`${url}/${op}`, submittedOn ? { submittedOn } : {});
+        setVersions(current => current.map(v => v.id === version.id ? { ...v, ...updated } : v));
+      }
+      setSavedDetail(null);
+      setReview(null);
+      toast.success(t('history.success.' + op));
+    });
+  }
+
   const choose = (value: string, id?: string) => {
     setError('');
     setSavedDetail(null);
@@ -1131,17 +1152,27 @@ function FilingWorkspace({ showOverview }: { showOverview: boolean }) {
                 </div>
               )}
               {showReview(review.review)}
-              <p className="text-sm text-text-muted">
-                {review.previousId
-                  ? t(review.changed ? 'changed' : 'unchanged')
-                  : t('firstVersion')}
-              </p>
-              {review.changes && (
-                <div className="text-sm">
-                  {review.changes.profile && <p>{t('profileChanged')}</p>}
-                  {review.changes.documents.map(documentLink)}
-                </div>
-              )}
+              <div className="space-y-1 rounded-xl bg-surface-sunken p-4 text-sm">
+                {review.previousId && review.previousSubmittedOn ? (
+                  <>
+                    <h3 className="font-semibold text-text">
+                      {t('history.comparedWith', { date: formatDate(review.previousSubmittedOn + 'T00:00:00') })}
+                    </h3>
+                    <p>{t(review.changed ? 'changed' : 'unchanged')}</p>
+                    {review.changes?.profile && <p>{t('profileChanged')}</p>}
+                    {review.changes?.documents.map(id => {
+                      const removed = review.changes?.removed?.find(d => d.id === id);
+                      return removed
+                        ? <p key={id}>{t('history.removed', { number: removed.number })}</p>
+                        : documentLink(id);
+                    })}
+                    <button className="min-h-11 text-accent-link underline" disabled={busy}
+                      onClick={() => void downloadVersion(review.previousId!, review.review.type, review.review.period)}>
+                      {t('history.downloadPrevious')}
+                    </button>
+                  </>
+                ) : <p className="text-text-muted">{t('firstVersion')}</p>}
+              </div>
               <button
                 className="btn btn-primary"
                 disabled={
@@ -1174,59 +1205,17 @@ function FilingWorkspace({ showOverview }: { showOverview: boolean }) {
       )}
       {workspace && section === 'versions' && (
         <section className="space-y-3">
-          <p className="text-sm text-text-muted">{t('historyHint')}</p>
-          {!versions.length && (
-            <div className="card text-sm text-text-muted">
-              {t('noVersions')}{' '}
-              <button
-                type="button"
-                className="text-accent underline"
-                onClick={() => choose('review')}
-              >
-                {t('review')}
-              </button>
-            </div>
-          )}
-          {versions.map((v) => (
-            <div key={v.id} className="card flex flex-wrap items-center gap-3">
-              <div className="flex-1 min-w-0">
-                <strong>
-                  {t(v.filing_type)} · {v.period}
-                </strong>
-                <p className="text-xs text-text-muted">
-                  {formatDateTime(v.created_at)} · {t(v.filing_mode)} ·{' '}
-                  {v.schema_version}
-                </p>
-              </div>
-              <button
-                className="btn btn-secondary"
-                disabled={busy}
-                onClick={() =>
-                  void action(async () =>
-                    setSavedDetail(
-                      await api.get(`${endpoint}/versions/${v.id}`),
-                    ),
-                  )
-                }
-              >
-                {t('inspect')}
-              </button>
-              <button
-                className="btn btn-secondary"
-                disabled={busy}
-                onClick={() =>
-                  void action(() =>
-                    api.download(
-                      `${endpoint}/versions/${v.id}/xml`,
-                      `${v.filing_type}-${v.period}-${v.id}.xml`,
-                    ),
-                  )
-                }
-              >
-                {t('download')}
-              </button>
-            </div>
-          ))}
+          <VatVersions
+            versions={versions}
+            busy={busy}
+            onReview={() => choose('review')}
+            onClearDetail={() => setSavedDetail(null)}
+            onInspect={v => void action(async () => {
+              setSavedDetail(await api.get(`${endpoint}/versions/${v.id}`));
+            })}
+            onDownload={v => void downloadVersion(v.id, v.filing_type, v.period)}
+            onChange={changeVersion}
+          />
           {savedDetail && (
             <div className="card space-y-4">
               <h2 className="font-semibold">{t('snapshot')}</h2>

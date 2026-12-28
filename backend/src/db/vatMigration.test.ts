@@ -1,4 +1,8 @@
 import { describe, it, expect } from 'vitest';
+import express from 'express';
+import request from 'supertest';
+import { todayInPrague } from '../utils/vatStatus';
+import { profile } from '../test/fixtures/vatFiling';
 // Opt-in integration test. Run only against a disposable localhost database.
 const enabled = process.env.VAT_TEST_DATABASE_URL;
 describe.skipIf(!enabled)('VAT filing migrations on real PostgreSQL', () => {
@@ -52,6 +56,12 @@ describe.skipIf(!enabled)('VAT filing migrations on real PostgreSQL', () => {
       const version = await pool.query(
         "INSERT INTO vat_filing_versions(user_id,period,filing_type,filing_mode,schema_version,snapshot,snapshot_hash,calculation,validation,xml) VALUES ('00000000-0000-4000-8000-000000000001','2026-08','DPHDP3','original','03.01.03','{}','hash','{}','{}','original bytes') RETURNING id",
       );
+      // A pre-status export has no evidence of submission. Migration must
+      // preserve the original bytes and must remain safe on every startup.
+      await pool.query(`ALTER TABLE vat_filing_versions
+        DROP COLUMN submitted_on CASCADE, DROP COLUMN submission_recorded_at CASCADE, DROP COLUMN archived_at`);
+      await initializeDatabase();
+      await initializeDatabase();
       await expect(
         pool.query('UPDATE vat_filing_versions SET xml=$1 WHERE id=$2', [
           'changed',
@@ -65,6 +75,65 @@ describe.skipIf(!enabled)('VAT filing migrations on real PostgreSQL', () => {
           ])
         ).rows[0].xml,
       ).toBe('original bytes');
+
+      const { vatFilingRouter } = await import('../routes/vatFilings');
+      const owner = '00000000-0000-4000-8000-000000000001';
+      const app = express();
+      app.use(express.json());
+      app.use((req, _res, next) => { Object.assign(req, { userId: req.headers['x-test-user'] || owner }); next(); });
+      app.use(vatFilingRouter);
+      const legacy = '/versions/' + version.rows[0].id;
+      const today = todayInPrague();
+      const yesterday = new Date(Date.parse(today) - 86400000).toISOString().slice(0, 10);
+      await pool.query('UPDATE users SET vat_filing_profile = $1 WHERE id = $2', [JSON.stringify(profile), owner]);
+      const review = async () => (await request(app).post('/review')
+        .send({ period: '2026-08', type: 'DPHDP3' }).expect(200)).body;
+      const mark = (path: string, submittedOn = today) =>
+        request(app).post(path + '/mark-submitted').send({ submittedOn });
+      const remove = (path: string) => request(app).delete(path).send({ confirm: true });
+      const create = async () => {
+        const { rows } = await pool.query(`INSERT INTO vat_filing_versions
+          (user_id,period,filing_type,filing_mode,schema_version,snapshot,snapshot_hash,calculation,validation,xml,created_at)
+          VALUES ($1,'2026-08','DPHDP3','replacement','03.01.03','{}','hash','{}','{}','new bytes',now() - interval '3 days')
+          RETURNING id`, [owner]);
+        return '/versions/' + rows[0].id;
+      };
+
+      expect((await request(app).get('/versions').expect(200)).body[0])
+        .toMatchObject({ status: 'draft', submitted_on: null });
+      expect((await review()).previousId).toBeNull();
+      await mark(legacy, yesterday).expect(400);
+      await mark(legacy).set('x-test-user', '00000000-0000-4000-8000-000000000099').expect(404);
+      expect((await mark(legacy).expect(200)).body).toMatchObject({ status: 'submitted', submitted_on: today });
+      await mark(legacy).expect(409);
+      await remove(legacy).expect(409);
+      await request(app).post(legacy + '/archive').expect(200);
+      await remove(legacy).expect(409);
+      await expect(pool.query('DELETE FROM vat_filing_versions WHERE id=$1', [version.rows[0].id])).rejects.toThrow('immutable');
+      await expect(pool.query('UPDATE vat_filing_versions SET submitted_on=NULL WHERE id=$1', [version.rows[0].id])).rejects.toThrow('immutable');
+      await initializeDatabase();
+      expect((await request(app).get(legacy).expect(200)).body).toMatchObject({ status: 'archived', submitted_on: today });
+      expect((await request(app).get(legacy + '/xml').expect(200)).text).toBe('original bytes');
+      await mark(await create(), yesterday).expect(200);
+      const draft = await create();
+      expect((await review()).previousId).toBe(version.rows[0].id);
+      expect((await request(app).post(legacy + '/restore').expect(200)).body.status).toBe('submitted');
+      const replacement = await create();
+      await mark(replacement).expect(200);
+      expect((await review()).previousId).toBe(replacement.split('/').pop());
+
+      await request(app).post(draft + '/archive').expect(200);
+      await mark(draft).expect(409);
+      await remove(draft).expect(409);
+      expect((await request(app).post(draft + '/restore').expect(200)).body.status).toBe('draft');
+      await remove(draft).expect(204);
+      await request(app).get(draft + '/xml').expect(404);
+      const racing = await create();
+      const [submitted, deleted] = await Promise.all([mark(racing), remove(racing)]);
+      expect([[200, 409], [404, 204]]).toContainEqual([submitted.status, deleted.status]);
+
+      await pool.query('DELETE FROM users WHERE id=$1', [owner]);
+      expect((await pool.query('SELECT id FROM vat_filing_versions WHERE user_id=$1', [owner])).rows).toHaveLength(0);
     } finally {
       await pool.end();
     }

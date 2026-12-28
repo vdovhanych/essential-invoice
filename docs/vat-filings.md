@@ -1,6 +1,6 @@
 # Czech VAT filing XML
 
-The VAT filing workspace at `/vat-filings` prepares XML for manual import, checking and submission in MOJE daně / EPO. An export is never a submission. This is a bounded implementation for Czech individual freelancers, with explicit transaction review, local XSD validation and immutable saved versions.
+The VAT filing workspace at `/vat-filings` prepares XML for manual import, checking and submission in MOJE daně / EPO. An export is never a submission. This is a bounded implementation for Czech individual freelancers, with explicit transaction review, local XSD validation and fixed snapshots of the source data and XML.
 
 ## How to use
 
@@ -11,6 +11,15 @@ The VAT filing workspace at `/vat-filings` prepares XML for manual import, check
 5. For EUR, confirm a tax-point exchange rate. **Get CNB rate** reuses the existing CNB cache/service. For domestic EUR sales, CZK amounts are rounded per line before grouping by VAT rate, matching ISDOC. The reviewed filing rate is separate from the revenue and expense charts' issue-date conversion. Taxed EUR sales use the CNB rate on the invoice tax point for PDF VAT, ISDOC and VAT exports. Compare converted amounts with the actual VAT evidence, especially Czech VAT stated by a supplier on an EUR document.
 6. In **Period review**, select the year (if more than one is available) and a month or quarter. Only periods that include or follow registration can be selected. The date range reflects the chosen form. Use the arrow keys to move between periods or select one directly, then **Calculate and validate**. Review applicability, contributing documents, blockers, warnings, return rows/statement sections and cross-form comparisons. Resolve blockers through the linked records.
 7. **Save new version and download XML** validates again and saves the exact XML and snapshots transactionally. Import the XML into EPO and review it there. Use **Saved versions** to inspect or download previous bytes; regeneration always creates a new version.
+
+## Saved versions
+
+- **Draft** means the app has no recorded submission. All new exports start as drafts. Older exports also appear here after the upgrade because previous versions did not track submissions. Check your EPO records before deleting any old export.
+- **Mark as submitted** records a manual confirmation for this exact XML. Enter the actual filing date from the creation day through today, using Prague dates. The app does not contact the tax authority. Once confirmed, the date is locked and the version cannot be deleted.
+- **Archive** hides a draft or submitted version from the active list. Inspect and download the original XML in either list. **Restore** returns it to its previous status. Archiving retains the submission date.
+- **Delete draft** permanently removes the selected draft, XML and saved snapshot after confirmation. It leaves the original invoices, expenses and other versions intact. Restore an archived draft before deleting it.
+
+**Period review** uses the latest recorded submission for the same taxpayer account, form and period, including archived submissions and replacements. The submission date takes precedence. For multiple filings on the same day the last one marked in the app wins. You can download the exact comparison XML. If there are only drafts the app explicitly says no submission is recorded. The comparison covers taxpayer details and documents considered in either calculation. Documents that dropped out of the period are shown by number.
 
 ## VAT overview and new expenses
 
@@ -120,9 +129,9 @@ AI expense extraction returns a single rate, not a supplier-recorded mixed-rate 
 
 Migrations in `db/init.ts` add nullable taxpayer/document JSON metadata and expense VAT breakdowns. Historical expenses receive exactly one bucket with their recorded rate, base and tax. No classification, tax point, deduction decision or claim period is inferred. Existing document totals are unchanged. The extra `eu_service` issued/recurring line treatment has zero supplier VAT and stays distinct from domestic reverse charge in PDF and ISDOC output.
 
-Versions persist the taxpayer/document snapshot, snapshot hash, period/type/mode, schema version, calculated rows/sections, issues, reconciliation, local XSD result and exact UTF-8 XML. Creation and review use repeatable-read transactions. A stale preview hash produces HTTP 409; validation blockers produce 422. Every select/update/download scopes ownership to the authenticated user, including joins. A PostgreSQL trigger rejects version updates. There is no version update/delete API; deleting the owning account still cascades as part of account erasure. Versions deliberately have no submitted status. Database administrator actions are outside this immutability boundary.
+Versions persist the taxpayer/document snapshot, snapshot hash, period/type/mode, schema version, calculated rows/sections, issues, reconciliation, local XSD result and exact UTF-8 XML. Creation and review use repeatable-read transactions. A stale preview hash produces HTTP 409; validation blockers produce 422. Every select/update/download scopes ownership to the authenticated user, including joins. PostgreSQL triggers keep the XML, snapshot, calculation and other export fields immutable, lock recorded submissions and reject deletion of archived or submitted versions. Deleting the owning account still cascades as part of account erasure. Database administrator actions are outside this immutability boundary.
 
-The snapshot currently contains the user's normalized ledger, including documents outside the chosen period, so source changes can conservatively mark an export as changed even when totals are unaffected. Binary attachments and credentials are excluded. Saved versions survive source document deletion. All downloads use the stored XML rather than recalculating it. These records contain personal tax identifiers: include them in protected database backups and do not enable request-body or XML/parser-error logging.
+The snapshot hash covers the full normalized ledger. An edit outside the selected period can require a fresh preview before saving, even when the comparison with the last submission shows no change. Binary attachments and credentials are excluded. Saved versions survive source document deletion. All downloads use the stored XML rather than recalculating it. These records contain personal tax identifiers: include them in protected database backups and do not enable request-body or XML/parser-error logging.
 
 ## Validation evidence
 
