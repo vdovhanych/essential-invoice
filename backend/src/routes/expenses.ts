@@ -2,7 +2,8 @@ import { documentDate } from '../services/invoiceDocument';
 import { expenseVatBreakdown, expenseVatTotals } from '../utils/expenseVat';
 import { Router, Response } from 'express';
 import { body, validationResult } from 'express-validator';
-import { query } from '../db/init';
+import { pool, query } from '../db/init';
+import { expenseDeduction, ExpenseReviewError } from '../services/expenseDeduction';
 import { AuthRequest } from '../middleware/auth';
 import { convertEurToCzk } from '../services/cnbExchangeRate';
 
@@ -163,6 +164,7 @@ expenseRouter.get('/:id', async (req: AuthRequest, res: Response) => {
 expenseRouter.post('/',
   body('vatBreakdown').optional().custom(v => { expenseVatBreakdown(v); return true; }),
   body('issueDate').isISO8601(),
+  body('deliveryDate').optional({ values: 'falsy' }).isISO8601({ strict: true }),
   body('dueDate').isISO8601(),
   body('amount').isNumeric().custom((value) => {
     if (parseFloat(value) <= 0) {
@@ -173,7 +175,7 @@ expenseRouter.post('/',
   body('vatRate').optional().isNumeric(),
   body('currency').optional().isIn(['CZK', 'EUR']),
   body('clientId').optional({ values: 'falsy' }).isUUID(),
-  body('supplierInvoiceNumber').optional().isLength({ max: 100 }),
+  body('supplierInvoiceNumber').optional({ values: 'null' }).isLength({ max: 100 }),
   body('description').optional({ values: 'null' }).isLength({ max: 300 }),
   body('notes').optional({ values: 'null' }).isLength({ max: 300 }),
   body('fileMimeType').optional({ values: 'null' }).isIn(['application/pdf', 'image/jpeg', 'image/png']),
@@ -185,17 +187,19 @@ expenseRouter.post('/',
 
     const {
       clientId, issueDate, dueDate, deliveryDate, currency = 'CZK',
-      amount, vatRate = 21, supplierInvoiceNumber,
+      amount, vatRate = 21, supplierInvoiceNumber, vatReview,
       description, notes, fileData, fileName, fileMimeType
     } = req.body;
 
     try {
-      // Verify client belongs to user if provided
+      let supplier: { company_name: string; dic: string | null } | undefined;
+      // Use the same supplier fields that the VAT workspace fingerprints.
       if (clientId) {
         const clientCheck = await query(
-          'SELECT id FROM clients WHERE id = $1 AND user_id = $2',
+          'SELECT id, company_name, dic FROM clients WHERE id = $1 AND user_id = $2',
           [clientId, req.userId]
         );
+        supplier = clientCheck.rows[0];
         if (clientCheck.rows.length === 0) {
           return res.status(400).json({ error: 'Invalid client' });
         }
@@ -225,7 +229,7 @@ expenseRouter.post('/',
         try {
           const expenseNumber = await generateExpenseNumber(req.userId!, issueDate, attempt);
 
-          const result = await query(
+          const insert = (run: typeof query) => run(
             `INSERT INTO expenses (user_id, client_id, expense_number, supplier_invoice_number,
              status, currency, issue_date, due_date, delivery_date,
              amount, vat_rate, vat_amount, total,
@@ -241,7 +245,32 @@ expenseRouter.post('/',
              exchangeRate, totalCzk, JSON.stringify(breakdown || [{rate:Number(vatRate),base:Number(amount),tax:Math.round(vatAmount*100)/100}])]
           );
 
-          row = result.rows[0];
+          if (vatReview === undefined) {
+            row = (await insert(query)).rows[0];
+          } else {
+            const db = await pool.connect();
+            try {
+              await db.query('BEGIN');
+              const owner = await db.query(
+                'SELECT vat_filing_profile, vat_payer FROM users WHERE id = $1 FOR SHARE', [req.userId],
+              );
+              row = (await insert((sql, params) => db.query(sql, params))).rows[0];
+              const record = { ...row, client_name: supplier?.company_name, client_dic: supplier?.dic };
+              const metadata = expenseDeduction(record, owner.rows[0]?.vat_filing_profile,
+                owner.rows[0]?.vat_payer === true, vatReview);
+              await db.query(
+                'UPDATE expenses SET vat_filing = $1 WHERE id = $2 AND user_id = $3',
+                [JSON.stringify(metadata), row.id, req.userId],
+              );
+              await db.query('COMMIT');
+              row.vat_filing = metadata;
+            } catch (error) {
+              await db.query('ROLLBACK');
+              throw error;
+            } finally {
+              db.release();
+            }
+          }
           break; // Success, exit retry loop
         } catch (err: any) {
           // Retry on duplicate key violation (race condition between concurrent requests)
@@ -257,8 +286,10 @@ expenseRouter.post('/',
         expenseNumber: row.expense_number,
         status: row.status,
         total: parseFloat(row.total),
+        ...(row.vat_filing && { deductibleTax: row.vat_filing.deductibleTax }),
       });
     } catch (error) {
+      if (error instanceof ExpenseReviewError) return res.status(422).json({ error: error.message });
       console.error('Create expense error:', error);
       res.status(500).json({ error: 'Failed to create expense' });
     }

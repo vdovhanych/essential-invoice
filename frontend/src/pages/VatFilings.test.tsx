@@ -52,6 +52,15 @@ function renderReview(effectiveFrom: string, frequency = 'monthly') {
   );
 }
 
+it('opens a dashboard link on the requested supported return period', async () => {
+  vi.mocked(api.get).mockResolvedValueOnce({
+    profile: { status: 'payer', frequency: 'monthly', effectiveFrom: '2026-03-01' },
+    vatPayer: true, documents: [],
+  });
+  render(<MemoryRouter initialEntries={['/vat-filings?section=review&period=2026-04']}><VatFilings /></MemoryRouter>);
+  expect(await screen.findByRole('radio', { name: 'April 2026' })).toBeChecked();
+});
+
 it('shows only the registered year and previews partial dates only on the return', async () => {
   await i18n.changeLanguage('cs');
   renderReview('2027-01-15');

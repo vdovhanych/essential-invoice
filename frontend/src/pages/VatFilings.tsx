@@ -171,11 +171,12 @@ export default function VatFilings() {
     setProfile(prefillFilingProfile(data.profile, data.profileDefaults));
     setVersions(history);
     setLists(codes);
-    setPeriod((current) =>
-      availableFilingPeriods(data.profile).includes(current)
-        ? current
-        : initialFilingPeriod(data.profile),
-    );
+    setPeriod((current) => {
+      const requested = current || params.get('period') || '';
+      return availableFilingPeriods(data.profile).includes(requested)
+        ? requested
+        : initialFilingPeriod(data.profile);
+    });
     setReview(null);
   }
   useEffect(() => {

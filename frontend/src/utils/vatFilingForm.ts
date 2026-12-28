@@ -74,7 +74,23 @@ export function periodDates(period: string) {
   };
 }
 
-export function availableFilingPeriods(profile?: FilingProfile | null) {
+export type FilingSchedule = Pick<FilingProfile, 'frequency' | 'effectiveFrom'>;
+
+export function periodForDate(date: string, frequency: FilingSchedule['frequency']) {
+  if (frequency === 'monthly') return date.slice(0, 7);
+  return date.slice(0, 4) + '-Q' + Math.ceil(Number(date.slice(5, 7)) / 3);
+}
+
+export function periodLabel(period: string, language: string) {
+  if (period.includes('-Q')) {
+    const quarter = period.slice(-1);
+    return (language.startsWith('cs') ? quarter + '. čtvrtletí ' : 'Q' + quarter + ' ') + period.slice(0, 4);
+  }
+  const label = new Intl.DateTimeFormat(language, { month: 'long', year: 'numeric' }).format(periodDates(period).from);
+  return label.charAt(0).toLocaleUpperCase(language) + label.slice(1);
+}
+
+export function availableFilingPeriods(profile?: FilingSchedule | null) {
   const periods = filingPeriods(profile?.frequency);
   if (!profile?.effectiveFrom) return periods;
   const start = new Date(`${profile.effectiveFrom}T00:00:00`);

@@ -353,6 +353,54 @@ vatFilingRouter.get('/exchange-rate', async (req: AuthRequest, res) => {
     fail(res);
   }
 });
+
+// The dashboard uses the same return rows without serializing taxpayer
+// details, rendering XML or reading version history.
+vatFilingRouter.get('/summary', async (req: AuthRequest, res) => {
+  const period = req.query.period;
+  if (typeof period !== 'string') return res.status(400).json({ error: 'filing_parameters' });
+  let bounds;
+  try {
+    bounds = periodBounds(period);
+  } catch {
+    return res.status(400).json({ error: 'filing_parameters' });
+  }
+
+  try {
+    const snapshot = await transaction(req.userId!, db => loadFilingSnapshot(db, req.userId!));
+    const { profile } = snapshot;
+    if (!profile || profile.status === 'nonpayer' || !validDate(profile.effectiveFrom))
+      return res.status(409).json({ error: 'profile_required' });
+    if (bounds.to < profile.effectiveFrom || bounds.quarter !== (profile.frequency === 'quarterly'))
+      return res.status(400).json({ error: 'filing_parameters' });
+
+    const review = reviewFiling(snapshot, period, 'DPHDP3');
+    const blockers = review.issues.filter(i => i.severity === 'blocker');
+    const excluded = new Set(blockers.flatMap(i => i.documentId ? [i.direction + ':' + i.documentId] : []));
+    // Some blockers (e.g. unsupported asset limits) still produce diagnostic
+    // rows in a review. Never count them towards the estimated balance.
+    const { rows } = excluded.size === 0 ? review : reviewFiling({
+      ...snapshot,
+      documents: snapshot.documents.filter(d => !excluded.has(d.direction + ':' + d.id)),
+    }, period, 'DPHDP3');
+    res.setHeader('Cache-Control', 'private, no-store');
+    res.json({
+      period,
+      from: review.partialPeriod?.from ?? bounds.from,
+      to: bounds.to,
+      outputVat: rows[62].tax,
+      deduction: rows[63].tax,
+      payable: rows[64].tax,
+      excess: rows[65].tax,
+      excludedDocuments: excluded.size,
+      hasFilingBlockers: blockers.some(i => !i.documentId),
+      drafts: review.issues.filter(i => i.code === 'draft_excluded').length,
+    });
+  } catch {
+    fail(res);
+  }
+});
+
 vatFilingRouter.post('/review', async (req: AuthRequest, res) => {
   let params;
   try {

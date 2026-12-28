@@ -144,7 +144,8 @@ authRouter.get('/me', authenticateToken, async (req: AuthRequest, res: Response)
   try {
     const result = await query(
       `SELECT id, email, name, company_name, company_ico, company_dic, company_address, bank_account, bank_code, vat_payer, vat_filing_profile->>'status' AS vat_filing_status,
-        vat_filing_profile->>'effectiveFrom' AS vat_effective_from, onboarding_completed, pausalni_dan_enabled, pausalni_dan_tier, pausalni_dan_limit, language, logo_data IS NOT NULL as has_logo, created_at
+        vat_filing_profile->>'effectiveFrom' AS vat_effective_from,
+        vat_filing_profile->>'frequency' AS vat_filing_frequency, onboarding_completed, pausalni_dan_enabled, pausalni_dan_tier, pausalni_dan_limit, language, logo_data IS NOT NULL as has_logo, created_at
        FROM users WHERE id = $1`,
       [req.userId]
     );
@@ -167,6 +168,7 @@ authRouter.get('/me', authenticateToken, async (req: AuthRequest, res: Response)
       vatPayer: vatStatusOn(user, user.vat_payer) === 'payer',
       vatFilingEffectiveFrom: user.vat_effective_from || null,
       vatFilingStatus: user.vat_filing_status ?? null,
+      vatFilingFrequency: user.vat_filing_frequency ?? null,
       onboardingCompleted: user.onboarding_completed,
       pausalniDanEnabled: user.pausalni_dan_enabled,
       pausalniDanTier: user.pausalni_dan_tier,
@@ -204,7 +206,8 @@ authRouter.put('/me', authenticateToken, async (req: AuthRequest, res: Response)
         updated_at = CURRENT_TIMESTAMP
        WHERE id = $14
        RETURNING id, email, name, company_name, company_ico, company_dic, company_address, bank_account, bank_code, vat_payer, vat_filing_profile->>'status' AS vat_filing_status,
-        vat_filing_profile->>'effectiveFrom' AS vat_effective_from, onboarding_completed, pausalni_dan_enabled, pausalni_dan_tier, pausalni_dan_limit, language`,
+        vat_filing_profile->>'effectiveFrom' AS vat_effective_from,
+        vat_filing_profile->>'frequency' AS vat_filing_frequency, onboarding_completed, pausalni_dan_enabled, pausalni_dan_tier, pausalni_dan_limit, language`,
       [name, companyName, companyIco, companyDic, companyAddress, bankAccount, bankCode, vatPayer, onboardingCompleted, pausalniDanEnabled, pausalniDanTier, pausalniDanLimit, language, req.userId]
     );
 
@@ -226,6 +229,7 @@ authRouter.put('/me', authenticateToken, async (req: AuthRequest, res: Response)
       vatPayer: vatStatusOn(user, user.vat_payer) === 'payer',
       vatFilingEffectiveFrom: user.vat_effective_from || null,
       vatFilingStatus: user.vat_filing_status ?? null,
+      vatFilingFrequency: user.vat_filing_frequency ?? null,
       onboardingCompleted: user.onboarding_completed,
       pausalniDanEnabled: user.pausalni_dan_enabled,
       pausalniDanTier: user.pausalni_dan_tier,

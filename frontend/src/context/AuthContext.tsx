@@ -14,6 +14,7 @@ interface User {
   bankCode?: string;
   vatPayer?: boolean;
   vatFilingEffectiveFrom?: string | null;
+  vatFilingFrequency?: 'monthly' | 'quarterly' | null;
   vatFilingStatus?: 'payer' | 'identified' | 'nonpayer' | null;
   hasLogo?: boolean;
   onboardingCompleted?: boolean;

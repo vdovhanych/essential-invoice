@@ -20,7 +20,7 @@ Registration, login, and password reset requests trim surrounding email whitespa
 - `POST /api/auth/me/logo` - Upload user logo (multipart form data; PNG/JPEG, at most 2 MB and 16 megapixels; decoded and normalized to PNG)
 - `DELETE /api/auth/me/logo` - Delete user logo
 
-Both `GET /api/auth/me` and `PUT /api/auth/me` return read-only `vatFilingStatus` (`payer`, `identified`, `nonpayer`, or `null`) and `vatFilingEffectiveFrom` (`YYYY-MM-DD` or `null`). `vatPayer` reflects the registration in force today in Prague. Undated legacy profiles use the existing flag. Once a status has been saved, change it through `/api/vat-filings/profile`. A company or language update cannot override it. The filing identity and personal VAT ID stay separate from the company details.
+Both `GET /api/auth/me` and `PUT /api/auth/me` return read-only `vatFilingStatus` (`payer`, `identified`, `nonpayer`, or `null`), `vatFilingEffectiveFrom` (`YYYY-MM-DD` or `null`) and `vatFilingFrequency` (`monthly`, `quarterly` or `null`). `vatPayer` reflects the registration in force today in Prague. Undated legacy profiles use the existing flag. Once a status has been saved, change it through `/api/vat-filings/profile`. A company or language update cannot override it. The filing identity and personal VAT ID stay separate from the company details.
 
 ## Clients
 
@@ -118,6 +118,14 @@ Schedule dates are returned as `YYYY-MM-DD`. Changing the start date or day of m
 - `POST /api/expenses/:id/cancel` - Cancel expense
 - `POST /api/expenses/:id/mark-unpaid` - Mark expense as unpaid
 
+### Optional VAT review on creation
+
+Omit `vatReview` from `POST /api/expenses` to decide later. For an ordinary domestic expense, a registered individual payer can supply `deliveryDate` (tax point, `YYYY-MM-DD`) and a `vatReview` object. The server validates the stored expense and the user's filing profile, computes the deduction in CZK and saves both records in one transaction. The response includes `deductibleTax` when reviewed. A rejected review returns `422` with a filing issue code and rolls back the expense.
+
+- Set `classification` to `domestic`, provide `supplierInvoiceNumber` on the expense and set `deduction` to `full`, `partial` or `none`. Include `receivedDate` and the supplier's `vatId` where required. For `nonpayer_domestic`, enter zero VAT and rate and choose `none`.
+- Claims need `claimPeriod` in the profile's frequency, covering or following both the tax point and receipt. Only `partial` takes `businessPercent` (integer 1–99). Optional `assetKind` (`movable`, `immovable`, `car`) requires `assetUseDate`. Omit the period and asset fields for `none`.
+- For domestic VAT on EUR expenses include `exchangeRate` and `exchangeRateDate` matching `deliveryDate`. Set `exchangeRateSource` to `cnb` for a CNB lookup or `recorded` for a manual entry (default). The separate accounting conversion still uses the issue date. Send registration claims, reverse charge and other special cases through the document review route after creation.
+
 ## Payments
 
 - `GET /api/payments` - List payments (filter: matched)
@@ -159,6 +167,7 @@ All `/api/vat-filings` routes require authentication and operate only on the cur
 | Method and path | Behavior |
 | --- | --- |
 | `GET /api/vat-filings/workspace` | Taxpayer profile, configured VAT-payer flag (including future registrations) and normalized documents with source fingerprints and reviewed metadata, plus editable `profileDefaults` and `profileSourceAddress` from the existing user profile (not confirmed filing data). Attachments and credentials are excluded. |
+| `GET /api/vat-filings/summary?period=YYYY-MM` | Use `YYYY-QN` for quarterly profiles. Returns `period`, `from`, `to`, `outputVat`, `deduction`, `payable`, `excess` (CZK, return rows 62–65), distinct `excludedDocuments` with blocking issues, `hasFilingBlockers` for overall issues and excluded `drafts`. Excludes blocked documents from amounts. Returns 400 for invalid periods or frequency mismatches and 409 without a usable registration. |
 | `GET /api/vat-filings/code-lists` | Bundled official offices, branches, countries and activity codes overlapping the supported period for editing. |
 | `PUT /api/vat-filings/profile` | Replace the filing profile; synchronizes `vat_payer` while preserving unrelated company settings. |
 | `PUT /api/vat-filings/documents/:direction/:id` | Save explicit tax review; direction is `issued` or `received`. Requires current source `fingerprint`. Received documents may include `buckets`; the breakdown and metadata are saved atomically against the updated fingerprint, preserving historical totals. |
