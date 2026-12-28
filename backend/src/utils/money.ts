@@ -20,6 +20,7 @@ export interface VatBreakdown {
   vatTreatment: NonNullable<LineItem['vatTreatment']>;
   base: number;
   vatAmount: number;
+  vatAmountCzk?: number;
 }
 
 // Round at the rate/treatment level, preserving the original single-rate
@@ -45,7 +46,11 @@ export function calculateInvoiceTax(items: LineItem[], defaultRate: number) {
   return { lines, breakdown, subtotal, vatAmount, total: roundMoney(subtotal + vatAmount) };
 }
 
-export function summarizeStoredTax(items: (LineItem & { total?: number; vatAmount?: number })[], defaultRate: number): VatBreakdown[] {
+export function summarizeStoredTax(
+  items: (LineItem & { total?: number; vatAmount?: number })[],
+  defaultRate: number,
+  vatExchangeRate?: number | null,
+): VatBreakdown[] {
   const calculated = calculateInvoiceTax(items, defaultRate);
   const groups = new Map<string, VatBreakdown>();
   items.forEach((item, index) => {
@@ -53,7 +58,11 @@ export function summarizeStoredTax(items: (LineItem & { total?: number; vatAmoun
     const key = `${line.vatTreatment}:${line.vatRate}`;
     const group = groups.get(key) ?? { vatRate: line.vatRate, vatTreatment: line.vatTreatment, base: 0, vatAmount: 0 };
     group.base = roundMoney(group.base + (item.total ?? line.total));
-    group.vatAmount = roundMoney(group.vatAmount + (item.vatAmount ?? line.vatAmount));
+    const tax = item.vatAmount ?? line.vatAmount;
+    group.vatAmount = roundMoney(group.vatAmount + tax);
+    // Match the per-line conversion in ISDOC and the accountant register.
+    if (vatExchangeRate)
+      group.vatAmountCzk = roundMoney((group.vatAmountCzk ?? 0) + roundMoney(tax * vatExchangeRate));
     groups.set(key, group);
   });
   return [...groups.values()];

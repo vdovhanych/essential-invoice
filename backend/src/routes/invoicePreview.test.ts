@@ -39,6 +39,18 @@ describe('unsaved invoice preview', () => {
     expect(query).toHaveBeenCalledWith(expect.stringContaining('FROM users'), ['owner']);
   });
 
+  it.each([['2027-01-14', false], ['2027-01-15', true]] as const)(
+    'uses the registration on the draft tax point %s', async (deliveryDate, active) => {
+      vi.mocked(query).mockResolvedValueOnce(result([{
+        ...user, vat_filing_status: 'payer', vat_effective_from: '2027-01-15',
+      }]));
+      await request(app).post('/preview').send({
+        ...draft, issueDate: '2027-01-20', deliveryDate, vatRate: active ? 21 : 0,
+      }).expect(200);
+      expect(renderInvoicePDF).toHaveBeenCalledWith(expect.objectContaining({ userVatPayer: active, deliveryDate: new Date(deliveryDate + 'T00:00:00') }));
+    },
+  );
+
   it('allows incomplete drafts and keeps missing dates as placeholders', async () => {
     vi.mocked(query).mockResolvedValueOnce(result([{ ...user, vat_payer: false, language: 'cs' }]));
     await request(app).post('/preview').send({ clientId: '', issueDate: '', dueDate: '', vatRate: 0,

@@ -1,3 +1,4 @@
+import { vatStatusOn } from '../utils/vatStatus';
 import { DEFAULT_AI_API_URL, resolveAIBaseUrl } from '../utils/aiDestinations';
 export { DEFAULT_AI_API_URL } from '../utils/aiDestinations';
 import { query } from '../db/init';
@@ -136,7 +137,9 @@ export function extractResponseText(response: AIResponse): string {
 async function getUserTaxContext(userId: string): Promise<string | null> {
   try {
     const userResult = await query(
-      'SELECT vat_payer, pausalni_dan_enabled, pausalni_dan_tier, pausalni_dan_limit FROM users WHERE id = $1',
+      `SELECT vat_payer, vat_filing_profile->>'status' AS vat_filing_status,
+        vat_filing_profile->>'effectiveFrom' AS vat_effective_from,
+        pausalni_dan_enabled, pausalni_dan_tier, pausalni_dan_limit FROM users WHERE id = $1`,
       [userId]
     );
     if (userResult.rows.length === 0) {
@@ -162,7 +165,7 @@ async function getUserTaxContext(userId: string): Promise<string | null> {
 
     return [
       "Context about this user's situation (already converted to CZK where needed; use it to personalize the answer, but do not repeat it back unless relevant):",
-      `- VAT payer (plátce DPH): ${user.vat_payer ? 'yes' : 'no'}`,
+      `- VAT payer (plátce DPH): ${vatStatusOn(user, user.vat_payer) === 'payer' ? 'yes' : 'no'}`,
       `- Paušální daň (flat tax regime): ${pausalniDan}`,
       `- Paid revenue this calendar year: ${Math.round(parseFloat(revenue.revenue_ytd ?? '0'))} CZK`,
       `- Outstanding (sent/overdue) invoices: ${Math.round(parseFloat(revenue.outstanding ?? '0'))} CZK`,

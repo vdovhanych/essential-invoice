@@ -185,6 +185,22 @@ describe('user-scoped immutable VAT exports', () => {
   });
 });
 
+it('accepts only a following-year approval matching the payer registration', async () => {
+  const values = { ...profile, frequency: 'quarterly', quarterlyApprovalYear: 2027 };
+  for (const change of [
+    { quarterlyApprovalYear: 2026 }, { quarterlyApprovalYear: '2027' },
+    { frequency: 'monthly' }, { status: 'identified' }, { effectiveFrom: '' },
+  ]) {
+    await request(app).put('/vat-filings/profile').send({ ...values, ...change }).expect(400);
+  }
+  expect(mocks.query).not.toHaveBeenCalled();
+  await request(app).put('/vat-filings/profile').send(values).expect(200);
+  const [sql, params] = mocks.query.mock.calls[0];
+  expect(sql).toContain('WHERE id = $3');
+  expect(params.slice(1)).toEqual([true, user]);
+  expect(JSON.parse(params[0]).quarterlyApprovalYear).toBe(2027);
+});
+
 it('returns owner-scoped profile suggestions without treating them as confirmed metadata', async () => {
   mocks.load.mockResolvedValue({ ...snapshot, profile: null });
   mocks.dbQuery.mockImplementation(async (sql: string, values: unknown[]) => ({

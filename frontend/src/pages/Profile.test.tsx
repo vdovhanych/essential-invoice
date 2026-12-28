@@ -7,10 +7,11 @@ import { api } from '../utils/api';
 const mockUpdateProfile = vi.fn();
 const mockRefreshUser = vi.fn();
 const mockLogout = vi.fn();
+let vatFilingStatus: string | null = null;
 
 vi.mock('../context/AuthContext', () => ({
   useAuth: () => ({
-    user: { id: '1', name: 'Test', email: 'test@test.com', vatPayer: undefined, pausalniDanEnabled: false },
+    user: { id: '1', name: 'Test', email: 'test@test.com', vatPayer: undefined, vatFilingStatus, pausalniDanEnabled: false },
     token: 'test-token',
     updateProfile: mockUpdateProfile,
     refreshUser: mockRefreshUser,
@@ -47,6 +48,14 @@ function renderAt(path: string) {
 describe('Profile Component', () => {
   beforeEach(() => {
     vi.clearAllMocks();
+    vatFilingStatus = null;
+  });
+
+  it.each(['payer', 'identified'])('manages %s registration in one place but allows company DIČ edits', status => {
+    vatFilingStatus = status;
+    renderAt('/profile/company');
+    expect(screen.getByLabelText('Jsem plátce DPH')).toBeDisabled();
+    expect(document.querySelector('input[name="companyDic"]')).toBeEnabled();
   });
 
   it('keeps identified-person setup reachable for a nonpayer', () => {

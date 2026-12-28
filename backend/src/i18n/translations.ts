@@ -34,6 +34,7 @@ interface PdfTranslations {
   issuedOn: string;
   nonVatPayer: string;
   exchangeRate: string;
+  vatRateCnb: string;
   czkEquivalent: string;
 }
 
@@ -89,7 +90,8 @@ const translations: Record<Locale, Translations> = {
       notes: 'Poznámky:',
       issuedOn: 'Vystaveno dne',
       nonVatPayer: 'Neplátce DPH',
-      exchangeRate: 'Kurz CNB:',
+      exchangeRate: 'Kurz ČNB k vystavení',
+      vatRateCnb: 'kurz ČNB k DUZP',
       czkEquivalent: 'Ekvivalent v CZK:',
     },
     email: {
@@ -172,7 +174,8 @@ S pozdravem,
       notes: 'Notes:',
       issuedOn: 'Issued on',
       nonVatPayer: 'Non-VAT payer',
-      exchangeRate: 'CNB rate:',
+      exchangeRate: 'CNB rate on issue date',
+      vatRateCnb: 'CNB rate at tax point',
       czkEquivalent: 'CZK equivalent:',
     },
     email: {

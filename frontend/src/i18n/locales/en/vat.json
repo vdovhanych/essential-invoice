@@ -12,7 +12,10 @@
   "unsaved": "Unsaved changes",
   "discard": "Discard",
   "select": "Select…",
-  "profileHint": "For Czech sole traders. Enter the actual registration date, including mid-month starts. Select monthly filing in the year you become a payer. Saving also updates the VAT status in your company profile.",
+  "quarterlyApproval": "The tax office approved quarterly filing under §99a(3) for {{year}}, the year after my registration.",
+  "nonpayerPurchase": "Only for purchases from a Czech nonpayer. Select “No deduction”, enter the receipt date and keep both the rate and tax at zero.",
+  "profileHint": "For Czech sole traders. Enter the effective registration date from the tax office decision. Use monthly periods in the registration year and normally the following year. New invoice defaults follow the tax point. Check recurring invoices too.",
+  "companyVatMismatch": "The company VAT ID is missing or differs from the filing VAT ID. Saving this form leaves the ID on invoices unchanged.",
   "documentHint": "Review classifications explicitly; historical records have no deduction decision.",
   "reviewed": "Reviewed",
   "needsReview": "Needs review",
@@ -161,6 +164,7 @@
     "exchange_review": "Verify the currency conversion against your VAT records, including supplier-stated Czech VAT where applicable.",
     "currency": "Only CZK and EUR are supported.",
     "breakdown": "Complete a valid recorded VAT breakdown.",
+    "recorded_tax_review": "Recorded VAT differs from the base multiplied by the rate. Check the rate, amount and rounding against the document.",
     "totals_mismatch": "VAT breakdown must reconcile exactly to the stored base, tax and total.",
     "unsupported_rate": "Only domestic 21% and 12% rates are supported. Classify zero/exempt supplies separately with an accountant.",
     "eu_rate": "Only EU service purchases taxable at the Czech 21% rate are supported.",
@@ -176,6 +180,7 @@
     "reconciliation": "Forms do not reconcile. Resolve the contributing documents before export.",
     "epo_check": "XML is checked locally before export. This filing has not been checked by EPO: import, validate and review before manually submitting.",
     "xml_invalid": "Official XSD validation failed. Check identity field lengths and document data.",
+    "quarterly_approval": "Use monthly periods in the year after registration, or confirm the tax office’s approval of quarterly filing in Taxpayer.",
     "registration_monthly": "Use monthly periods in the year of VAT registration.",
     "first_return": "First filing. Review purchases under §79 and check rows 50 and 51 for supplies from 1 January to the day before registration.",
     "registration_candidate": "Pre-registration purchase. Check eligibility under §79. No deduction is included without confirmation.",
@@ -187,6 +192,7 @@
   },
   "reasons": {
     "registration_period": "Check the registration date and selected period.",
+    "review_required": "Resolve the blockers before deciding whether this form is needed.",
     "no_activity": "No filing of this type is indicated by the supported transactions.",
     "nonpayer": "Non-payer: no ordinary VAT filing. Special liabilities require accountant processing.",
     "identified_no_kh": "Identified persons do not file a control statement.",
@@ -241,6 +247,7 @@
   "editTaxpayer": "Edit taxpayer details",
   "reload": "Reload current data",
   "supportedScope": "Supported filings and limitations",
+  "pendingOnly": "Only documents needing review",
   "searchDocuments": "Search documents or counterparties",
   "noDocuments": "No documents yet. Invoices and expenses will appear here once created.",
   "noMatches": "No documents match your search.",
@@ -256,6 +263,10 @@
     "45": "Registration deduction",
     "47": "Fixed assets (information only)",
     "50": "Pre-registration supplies",
-    "51": "Excluded from coefficient"
+    "51": "Excluded from coefficient",
+    "62": "Output VAT",
+    "63": "VAT deduction",
+    "64": "VAT payable",
+    "65": "Excess deduction"
   }
 }

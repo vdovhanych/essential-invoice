@@ -1,7 +1,7 @@
 import { zipSync } from 'fflate';
 import { query } from '../db/init';
 import { generateInvoicePDF } from './pdfGenerator';
-import { buildISDOC } from './isdocGenerator';
+import { buildISDOC, invoiceAtVatRate } from './isdocGenerator';
 import { documentDate, ExportError, loadInvoiceDocument, safeFilename } from './invoiceDocument';
 import { roundMoney, summarizeStoredTax } from '../utils/money';
 import { buildDphPreparation, dphReadme, type DphDocument } from './dphPreparation';
@@ -62,8 +62,10 @@ export async function generateAccountantExport(userId: string, period: ReturnTyp
   for (const { id } of invoices.rows) {
     const document = await loadInvoiceDocument(id, userId);
     const { invoice: i, items } = document;
+    const taxDocument = await invoiceAtVatRate(document);
+    const taxRate = taxDocument.invoice.exchange_rate == null ? null : Number(taxDocument.invoice.exchange_rate);
     const stem = `issued/${safeFilename(i.invoice_number)}_${id}`;
-    add(`${stem}.isdoc`, Buffer.from(buildISDOC(document), 'utf8'));
+    add(`${stem}.isdoc`, Buffer.from(buildISDOC(taxDocument), 'utf8'));
     add(`${stem}.pdf`, await generateInvoicePDF(id, userId));
     invoiceCsv.push([id, i.invoice_number, i.variable_symbol, i.client_name, i.client_ico, i.client_dic, i.status,
       documentDate(i.issue_date), documentDate(i.delivery_date || i.issue_date), documentDate(i.due_date), i.currency,
@@ -73,10 +75,10 @@ export async function generateAccountantExport(userId: string, period: ReturnTyp
     items.forEach((line, index) => lineCsv.push([id, i.invoice_number, index + 1, line.description, line.quantity, line.unit,
       line.unitPrice, i.currency, line.total, line.vatRate, line.vatTreatment, line.vatReason, line.vatCode, line.vatAmount, roundMoney(line.total + line.vatAmount)]));
     const taxGroups = summarizeStoredTax(items, Number(i.vat_rate));
-    taxGroups.forEach(g => vatCsv.push([id, i.invoice_number, i.currency, g.vatTreatment, g.vatRate, g.base, g.vatAmount, i.exchange_rate == null ? '' : Number(i.exchange_rate)]));
+    taxGroups.forEach(g => vatCsv.push([id, i.invoice_number, i.currency, g.vatTreatment, g.vatRate, g.base, g.vatAmount, taxRate ?? '']));
     dphDocuments.push({ direction: 'issued', id, number: i.invoice_number, counterparty: i.client_name, dic: i.client_dic, status: i.status,
-      issueDate: i.issue_date, taxDate: i.delivery_date, currency: i.currency, exchangeRate: i.exchange_rate == null ? null : Number(i.exchange_rate),
-      total: Number(i.total), totalCzk: i.total_czk == null ? null : Number(i.total_czk), source: `${stem}.pdf`,
+      issueDate: i.issue_date, taxDate: i.delivery_date, currency: i.currency, exchangeRate: taxRate,
+      total: Number(i.total), totalCzk: taxDocument.invoice.total_czk == null ? null : Number(taxDocument.invoice.total_czk), source: `${stem}.pdf`,
       groups: taxGroups.map(group => {
         const lines = items.filter(line => line.vatRate === group.vatRate && line.vatTreatment === group.vatTreatment);
         return { rate: group.vatRate, treatment: group.vatTreatment, lines: lines.map(line => ({ base: line.total, vat: line.vatAmount })),

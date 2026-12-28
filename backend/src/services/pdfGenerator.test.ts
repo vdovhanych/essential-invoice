@@ -1,5 +1,8 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import QRCode from 'qrcode';
+import { getEurCzkRate } from './cnbExchangeRate';
+
+vi.mock('./cnbExchangeRate', () => ({ getEurCzkRate: vi.fn() }));
 import type { TDocumentDefinitions } from 'pdfmake/interfaces';
 import * as dbInit from '../db/init';
 
@@ -152,11 +155,42 @@ describe('generateInvoicePDF', () => {
 
     expect(renderedText()).toContain('25.1234 CZK/EUR');
     expect(renderedText()).toContain('303 993,14');
+    expect(renderedText()).toContain('52 759,14');
+    expect(getEurCzkRate).not.toHaveBeenCalled();
     expect(QRCode.toDataURL).not.toHaveBeenCalled();
     expect(valuesForKey(renderedContent, 'image')).toEqual([]);
     expect(buffer.toString('latin1')).not.toContain('/Subtype /Image');
     expect(buffer).toBeInstanceOf(Buffer);
     expect(buffer.subarray(0, 5).toString()).toBe('%PDF-');
+  });
+
+  it('rounds each recorded EUR VAT line to CZK before summing, as in ISDOC and KH', async () => {
+    mockQuery.mockResolvedValueOnce(mockQueryResult([makeInvoiceRow({
+      currency: 'EUR', exchange_rate: '24.321', subtotal: '0.48', vat_amount: '0.10', total: '0.58',
+    })])).mockResolvedValueOnce(mockQueryResult(makeItemRows().map(item => ({
+      ...item, quantity: '1', unit_price: '0.24', total: '0.24', vat_amount: '0.05',
+    }))));
+    const { generateInvoicePDF } = await import('./pdfGenerator.js');
+    await generateInvoicePDF('inv-1', 'user-1');
+    expect(renderedText()).toContain('2,44');
+  });
+
+  it('converts VAT separately on the actual tax point when the issue date differs', async () => {
+    const row = makeInvoiceRow({
+      currency: 'EUR', exchange_rate: '25', total_czk: '302500',
+      delivery_date: new Date('2024-01-12T00:00:00'), issue_date: new Date('2024-01-15T00:00:00'),
+    });
+    mockQuery.mockResolvedValueOnce(mockQueryResult([row])).mockResolvedValueOnce(mockQueryResult(makeItemRows()));
+    vi.mocked(getEurCzkRate).mockResolvedValueOnce({ rate: 24, rateDate: '2024-01-12' });
+    const { generateInvoicePDF } = await import('./pdfGenerator.js');
+    await generateInvoicePDF('inv-1', 'user-1');
+    expect(getEurCzkRate).toHaveBeenCalledWith('2024-01-12');
+    expect(renderedText()).toContain('50 400,00');
+    expect(renderedText()).toContain('302 500,00');
+
+    mockQuery.mockResolvedValueOnce(mockQueryResult([row])).mockResolvedValueOnce(mockQueryResult(makeItemRows()));
+    vi.mocked(getEurCzkRate).mockResolvedValueOnce(null);
+    await expect(generateInvoicePDF('inv-1', 'user-1')).rejects.toThrow('Missing EUR/CZK rate');
   });
 
   it('should generate PDF with notes', async () => {
@@ -201,6 +235,28 @@ describe('generateInvoicePDF', () => {
     expect(buffer.subarray(0, 5).toString()).toBe('%PDF-');
   });
 
+
+  it.each([
+    ['payer', '2027-01-14', 'standard', false],
+    ['payer', '2027-01-15', 'standard', true],
+    ['identified', '2027-01-15', 'eu_service', true],
+    ['identified', '2027-01-15', 'standard', false],
+  ])('uses the supplier ID applicable to %s on %s for %s', async (status, taxPoint, treatment, showId) => {
+    const taxed = status === 'payer' && showId;
+    mockQuery
+      .mockResolvedValueOnce(mockQueryResult([makeInvoiceRow({
+        issue_date: new Date('2027-01-20'), delivery_date: new Date(taxPoint + 'T00:00:00'),
+        user_vat_payer: status === 'payer', vat_filing_status: status, vat_effective_from: '2027-01-15',
+        vat_rate: taxed ? '21' : '0', vat_amount: taxed ? '2100' : '0', total: taxed ? '12100' : '10000',
+        qr_payment_data: null,
+      })]))
+      .mockResolvedValueOnce(mockQueryResult(makeItemRows().map(i => ({ ...i, vat_treatment: treatment }))));
+    const { generateInvoicePDF } = await import('./pdfGenerator.js');
+    await generateInvoicePDF('inv-1', 'user-1');
+    expect(renderedText().includes('CZ87654321')).toBe(showId);
+    expect(renderedText().includes('Neplátce DPH')).toBe(!showId);
+    if (treatment === 'eu_service') expect(renderedText()).toContain('daň odvede zákazník');
+  });
 
   it('omits supplier VAT identification and tax rows for a non-VAT payer', async () => {
     mockQuery

@@ -19,7 +19,7 @@ function periods(now: Date) {
 }
 export default function AccountantExport() {
   const { user } = useAuth();
-  const showVatFilings = user?.vatPayer === true || user?.vatFilingStatus === 'identified';
+  const showVatFilings = user?.vatPayer === true || user?.vatFilingStatus === 'payer' || user?.vatFilingStatus === 'identified';
   const { t } = useTranslation('invoices');
   const { t: tVat } = useTranslation('vat');
   const id = useId();
@@ -56,12 +56,13 @@ export default function AccountantExport() {
       setBusy(false);
     }
   }
-  return <div className="space-y-5">
+  return <div className="mx-auto max-w-4xl space-y-5">
+    <h1 className="text-2xl font-bold tracking-[-0.02em] text-text">{t('common:nav.exports')}</h1>
     {showVatFilings && <section className="card border-accent/30" aria-labelledby={`${id}-vat-title`}>
       <div className="flex items-start gap-3">
         <div className="rounded-xl bg-accent-tint p-2.5 text-accent shrink-0"><FileCheck2 className="h-5 w-5" aria-hidden="true" /></div>
         <div className="min-w-0 flex-1">
-          <h3 id={`${id}-vat-title`} className="text-base font-semibold text-text">{tVat('title')}</h3>
+          <h2 id={`${id}-vat-title`} className="text-base font-semibold text-text">{tVat('title')}</h2>
           <p className="mt-1 text-sm text-text-muted">{t('export.vatDescription')}</p>
         </div>
         <span className="badge bg-accent-tint text-accent shrink-0">XML</span>
@@ -78,7 +79,7 @@ export default function AccountantExport() {
       <div className="flex items-start gap-3">
         <div className="rounded-xl bg-surface-sunken p-2.5 text-text-secondary shrink-0"><Archive className="h-5 w-5" aria-hidden="true" /></div>
         <div className="min-w-0 flex-1">
-          <h3 id={`${id}-zip-title`} className="text-base font-semibold text-text">{t('export.title')}</h3>
+          <h2 id={`${id}-zip-title`} className="text-base font-semibold text-text">{t('export.title')}</h2>
           <p className="mt-1 text-sm text-text-muted">{t('export.description')}</p>
         </div>
         <span className="badge bg-surface-sunken text-text-secondary shrink-0">ZIP</span>
@@ -138,7 +139,7 @@ export default function AccountantExport() {
         <details className="mt-5 rounded-xl bg-surface-sunken p-3 text-xs leading-relaxed text-text-muted">
           <summary className="cursor-pointer font-medium text-text-secondary py-1">{t('export.details')}</summary>
           <div className="mt-3 space-y-2">
-            <h4 className="text-sm font-medium text-text">{t('export.dphTitle')}</h4>
+            <h3 className="text-sm font-medium text-text">{t('export.dphTitle')}</h3>
             <p>{t('export.dphDescription')}</p>
             <p>{t('export.dphScope')}</p>
             <p>{t('export.scope')}</p>
@@ -162,5 +163,10 @@ export default function AccountantExport() {
         {busy && <p role="status" className="mt-3 text-xs text-text-muted">{t('export.preparingHint')}</p>}
       </form>
     </section>
+    {!showVatFilings && (
+      <Link to="/vat-filings?section=profile" className="inline-flex min-h-11 items-center gap-2 text-sm text-accent-link underline">
+        {t('profile:company.vatRegistration')} <ArrowRight className="h-4 w-4" aria-hidden="true" />
+      </Link>
+    )}
   </div>;
 }

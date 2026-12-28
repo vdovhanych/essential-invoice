@@ -12,7 +12,10 @@
   "unsaved": "Neuložené změny",
   "discard": "Zahodit",
   "select": "Vyberte…",
-  "profileHint": "Pro české OSVČ. Zadejte skutečné datum vzniku plátcovství, i když připadá na část měsíce. V roce registrace zvolte měsíční období. Uložení změní také stav plátce ve firemním profilu.",
+  "quarterlyApproval": "Správce daně mi podle § 99a odst. 3 povolil čtvrtletní období pro rok {{year}} následující po registraci.",
+  "nonpayerPurchase": "Pouze pro nákup od českého neplátce. Zvolte „Bez odpočtu“, zadejte datum přijetí a v rozpisu ponechte nulovou sazbu i daň.",
+  "profileHint": "Pro české OSVČ. Zadejte datum účinnosti registrace podle rozhodnutí. V roce registrace a zpravidla i v následujícím roce zvolte měsíční období. Výchozí sazba na nových fakturách se řídí datem plnění. Zkontrolujte také opakované faktury.",
+  "companyVatMismatch": "DIČ pro podání se liší od firemního DIČ nebo ve firemním profilu chybí. Údaj pro faktury se nepřepíše automaticky.",
   "documentHint": "Zařazení potvrďte výslovně; historické doklady nemají rozhodnutí o odpočtu.",
   "reviewed": "Zkontrolováno",
   "needsReview": "Vyžaduje kontrolu",
@@ -161,6 +164,7 @@
     "exchange_review": "Ověřte přepočet podle evidence DPH včetně dodavatelem uvedené české daně, je-li relevantní.",
     "currency": "Podporovány jsou pouze CZK a EUR.",
     "breakdown": "Doplňte platný rozpis zaznamenané DPH.",
+    "recorded_tax_review": "Zaznamenaná DPH neodpovídá výpočtu ze základu a sazby. Ověřte sazbu, částku a zaokrouhlení podle dokladu.",
     "totals_mismatch": "Rozpis DPH musí přesně odpovídat uloženému základu, dani a celkové částce.",
     "unsupported_rate": "Podporovány jsou jen tuzemské sazby 21 % a 12 %. Nulová a osvobozená plnění zpracujte s účetní.",
     "eu_rate": "Podporován je nákup služeb z EU zdanitelných českou sazbou 21 %.",
@@ -176,6 +180,7 @@
     "reconciliation": "Formuláře nesouhlasí. Před exportem opravte přispívající doklady.",
     "epo_check": "XML se před exportem ověří místně. Toto podání nebylo ověřeno v EPO: před ručním podáním importujte, ověřte a zkontrolujte.",
     "xml_invalid": "Ověření oficiálním XSD selhalo. Zkontrolujte délky identifikačních údajů a doklady.",
+    "quarterly_approval": "V roce po registraci zvolte měsíční období. Pokud vám správce daně povolil výjimku, potvrďte ji v údajích subjektu.",
     "registration_monthly": "V roce registrace plátce použijte měsíční období.",
     "first_return": "První podání. Zkontrolujte předregistrační nákupy (§ 79) a úplnost plnění od 1. ledna do dne před registrací na ř. 50 a 51.",
     "registration_candidate": "Nákup před registrací. Ověřte nárok podle § 79. Bez potvrzení se odpočet nezapočítá.",
@@ -187,6 +192,7 @@
   },
   "reasons": {
     "registration_period": "Zkontrolujte datum registrace a zvolené období.",
+    "review_required": "Nejdřív vyřešte blokující chyby. Zatím nelze určit, zda formulář potřebujete.",
     "no_activity": "Podporovaná plnění nevyžadují tento formulář.",
     "nonpayer": "Neplátce: bez běžného podání DPH. Zvláštní povinnosti zpracujte s účetní.",
     "identified_no_kh": "Identifikované osoby nepodávají kontrolní hlášení.",
@@ -241,6 +247,7 @@
   "editTaxpayer": "Upravit údaje subjektu",
   "reload": "Znovu načíst aktuální údaje",
   "supportedScope": "Podporovaná podání a omezení",
+  "pendingOnly": "Jen doklady vyžadující kontrolu",
   "searchDocuments": "Vyhledat doklad nebo protistranu",
   "noDocuments": "Zatím nemáte žádné doklady. Po vytvoření faktury nebo nákladu se zobrazí zde.",
   "noMatches": "Žádné doklady neodpovídají hledání.",
@@ -256,6 +263,10 @@
     "45": "Odpočet při registraci",
     "47": "Majetek (informativní)",
     "50": "Plnění před registrací",
-    "51": "Mimo koeficient"
+    "51": "Mimo koeficient",
+    "62": "Daň na výstupu",
+    "63": "Odpočet daně",
+    "64": "Vlastní daň",
+    "65": "Nadměrný odpočet"
   }
 }

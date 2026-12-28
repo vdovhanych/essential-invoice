@@ -18,10 +18,10 @@ beforeEach(() => {
 afterEach(() => vi.useRealTimers());
 const renderExport = () => render(<MemoryRouter><AccountantExport /></MemoryRouter>);
 
-it('opens the dedicated VAT filing workspace from the Settings export entry', () => {
+it('opens the dedicated VAT filing workspace from the main Exports page', () => {
   auth.user.vatPayer = true;
-  render(<MemoryRouter initialEntries={['/settings/exports']}><Routes>
-    <Route path="/settings/exports" element={<AccountantExport />} />
+  render(<MemoryRouter initialEntries={['/exports']}><Routes>
+    <Route path="/exports" element={<AccountantExport />} />
     <Route path="/vat-filings" element={<h1>Filing workspace</h1>} />
   </Routes></MemoryRouter>);
   const link = screen.getByRole('link', { name: 'Otevřít podání DPH' });
@@ -37,13 +37,17 @@ it.each([
   [false, 'nonpayer', false],
   [false, null, false],
   [undefined, null, false],
-  [false, 'payer', false],
+  [false, 'payer', true],
 ] as const)('shows VAT filings for vatPayer=%s, filing status=%s: %s', (vatPayer, vatFilingStatus, visible) => {
   auth.user = { vatPayer, vatFilingStatus };
   renderExport();
+  expect(screen.getByRole('heading', { name: 'Exporty', level: 1 })).toBeVisible();
   const link = screen.queryByRole('link', { name: 'Otevřít podání DPH' });
   if (visible) expect(link).toBeVisible();
-  else expect(link).not.toBeInTheDocument();
+  else {
+    expect(link).not.toBeInTheDocument();
+    expect(screen.getByRole('link')).toHaveAttribute('href', '/vat-filings?section=profile');
+  }
   expect(screen.getByRole('button', { name: 'Stáhnout ZIP' })).toBeEnabled();
 });
 

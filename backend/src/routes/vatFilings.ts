@@ -113,11 +113,14 @@ vatFilingRouter.put('/profile', async (req: AuthRequest, res) => {
     !['individual', 'legal'].includes(p.personType) ||
     !['monthly', 'quarterly'].includes(p.frequency) ||
     fields.some((k) => typeof p[k] !== 'string' || p[k].length > 150) ||
-    (p.effectiveFrom !== '' && !validDate(p.effectiveFrom))
+    ((p.status !== 'nonpayer' || p.effectiveFrom !== '') && !validDate(p.effectiveFrom)) ||
+    (p.quarterlyApprovalYear !== undefined &&
+      (p.status !== 'payer' || p.frequency !== 'quarterly' ||
+        !p.effectiveFrom || p.quarterlyApprovalYear !== Number(p.effectiveFrom.slice(0, 4)) + 1))
   )
     return res.status(400).json({ error: 'profile_invalid' });
   const clean = Object.fromEntries(
-    [...fields, 'status', 'personType', 'frequency'].map((k) => [k, p[k]]),
+    [...fields, 'status', 'personType', 'frequency', 'quarterlyApprovalYear'].map((k) => [k, p[k]]),
   );
   try {
     await query(

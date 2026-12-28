@@ -132,9 +132,5 @@
     "light": "Světlý",
     "dark": "Tmavý",
     "system": "Systémový"
-  },
-  "exports": {
-    "heading": "Exporty",
-    "description": "XML podání DPH do EPO nebo balíček dokladů pro účetní."
   }
 }

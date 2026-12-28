@@ -22,6 +22,18 @@ describe('ISDOC 6.0.2', () => {
     } else expect(xml).not.toContain('AmountCurr>');
   });
 
+  it('does not put later registration details on an older ISDOC', () => {
+    const doc = mixedInvoice();
+    doc.items = [{ ...doc.items[0], quantity: 1, unitPrice: 100, total: 100, vatRate: 0, vatAmount: 0 }];
+    Object.assign(doc.invoice, {
+      vat_filing_status: 'payer', vat_effective_from: '2026-09-01', subtotal: 100, vat_amount: 0, total: 100,
+    });
+    const xml = buildISDOC(doc);
+    expect(xml).not.toContain('<VATApplicable>true</VATApplicable>');
+    expect(xml).not.toContain(doc.invoice.user_dic);
+    expect(xml).toContain(doc.invoice.client_dic);
+  });
+
   it('exports non-VAT payers without contradictory taxable lines', () => {
     const doc = mixedInvoice();
     doc.items = [{ ...doc.items[0], quantity: 1, unitPrice: 100, total: 100, vatRate: 0, vatAmount: 0 }];

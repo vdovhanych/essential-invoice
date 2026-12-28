@@ -17,6 +17,7 @@ vi.mock('../utils/api', () => ({
 vi.mock('lucide-react', () => {
   const icon = (name: string) => () => <span data-testid={`${name}-icon`} />;
   return {
+    Download: icon('download'),
     Search: icon('search'),
     FileText: icon('filetext'),
     FilePlus: icon('fileplus'),
@@ -88,6 +89,16 @@ describe('CommandPalette', () => {
     // Recent invoices show with an empty query
     expect(await screen.findByText(/2026-041/)).toBeInTheDocument();
     expect(screen.getByText('Akce')).toBeInTheDocument();
+  });
+
+  it('opens Exports from a keyboard search', async () => {
+    renderPalette();
+    await screen.findByText(/2026-041/);
+    const input = screen.getByRole('textbox');
+    fireEvent.change(input, { target: { value: '>export' } });
+    expect(screen.getByText('Exporty')).toBeInTheDocument();
+    fireEvent.keyDown(input, { key: 'Enter' });
+    expect(mockNavigate).toHaveBeenCalledWith('/exports');
   });
 
   it('filters invoices and contacts by query', async () => {

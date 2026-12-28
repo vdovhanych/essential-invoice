@@ -18,7 +18,10 @@ vi.mock('../utils/api', () => ({
   },
 }));
 
-const authUser = { name: 'Jan Novák', vatPayer: true };
+const authUser = {
+  name: 'Jan Novák', vatPayer: true, companyDic: 'CZ12345678',
+  vatFilingStatus: null as 'payer' | null, vatFilingEffectiveFrom: null as string | null,
+};
 vi.mock('../context/AuthContext', () => ({
   useAuth: () => ({ user: authUser }),
 }));
@@ -77,6 +80,8 @@ describe('InvoiceCreate', () => {
   beforeEach(() => {
     vi.clearAllMocks();
     authUser.vatPayer = true;
+    authUser.vatFilingStatus = null;
+    authUser.vatFilingEffectiveFrom = null;
     mockGet.mockReset();
     mockPost.mockReset();
     mockPost.mockResolvedValue({ id: 'created-invoice' });
@@ -93,6 +98,28 @@ describe('InvoiceCreate', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Přidat položku' }));
     expect(screen.getAllByRole('combobox', { name: 'DPH' }).map(el => (el as HTMLSelectElement).value)).toEqual(['12', '21']);
     expect(screen.getByText('Rozpis DPH').closest('details')).not.toHaveAttribute('open');
+  });
+
+  it('applies the registration boundary to inherited rates using the tax point, preserving explicit rates', async () => {
+    Object.assign(authUser, { vatPayer: false, vatFilingStatus: 'payer', vatFilingEffectiveFrom: '2027-01-15' });
+    renderPage();
+    fireEvent.change(await screen.findByLabelText('Datum vystavení *'), { target: { value: '2027-01-15' } });
+    const vat = () => screen.getByRole('combobox', { name: 'DPH' });
+    expect(vat()).toHaveValue('21');
+    const override = screen.getByRole('checkbox', { name: 'Jiné datum zdanitelného plnění' });
+    fireEvent.click(override);
+    fireEvent.change(screen.getByLabelText('Datum zdanitelného plnění'), { target: { value: '2027-01-14' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Nastavit DPH u položek' }));
+    expect(vat()).toHaveValue('0');
+    fireEvent.click(override);
+    expect(vat()).toHaveValue('21');
+    fireEvent.change(vat(), { target: { value: '12' } });
+    fireEvent.change(screen.getByLabelText('Datum vystavení *'), { target: { value: '2027-02-01' } });
+    expect(vat()).toHaveValue('12');
+    expect(screen.queryByText(/Zkontrolujte sazby/)).not.toBeInTheDocument();
+    fireEvent.change(screen.getByLabelText('Datum vystavení *'), { target: { value: '2027-01-14' } });
+    expect(vat()).toHaveValue('12');
+    expect(screen.getByText(/Zkontrolujte sazby/)).toBeVisible();
   });
 
   it('defaults a non-VAT payer to zero tax and offers VAT controls on demand', async () => {

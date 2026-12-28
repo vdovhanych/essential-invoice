@@ -1,4 +1,6 @@
+import { todayInPrague, vatStatusOn } from '../utils/vatStatus';
 import { query, pool } from '../db/init';
+import { documentDate } from './invoiceDocument';
 import { generateInvoiceNumber } from '../routes/invoices';
 import { generateSpayd } from '../utils/validation';
 import { calculateLineTotal, calculateInvoiceTax } from '../utils/money';
@@ -33,13 +35,14 @@ interface GenerateResult {
 export async function generateInvoiceFromRecurring(template: RecurringInvoiceRow): Promise<GenerateResult> {
   try {
     const vatRate = parseFloat(template.vat_rate);
+    const issueDate = todayInPrague();
 
     // Idempotency check: skip if an invoice was already generated for this template in the current billing period
     const existingInvoice = await query(
       `SELECT id FROM invoices
        WHERE recurring_invoice_id = $1
-         AND DATE_TRUNC('month', issue_date::date) = DATE_TRUNC('month', CURRENT_DATE)`,
-      [template.id]
+         AND user_id = $2 AND DATE_TRUNC('month', issue_date::date) = DATE_TRUNC('month', $3::date)`,
+      [template.id, template.user_id, issueDate]
     );
     if (existingInvoice.rows.length > 0) {
       log.info(`  Skipping template ${template.id} - invoice already generated this month`);
@@ -57,8 +60,9 @@ export async function generateInvoiceFromRecurring(template: RecurringInvoiceRow
     }
 
     // Calculate dates
-    const issueDate = new Date().toISOString().split('T')[0];
-    const dueDate = new Date(Date.now() + template.payment_terms * 24 * 60 * 60 * 1000).toISOString().split('T')[0];
+    const due = new Date(issueDate);
+    due.setUTCDate(due.getUTCDate() + template.payment_terms);
+    const dueDate = due.toISOString().slice(0, 10);
 
     // Calculate totals (rounded to 2 decimals at every step)
     const lineItems = itemsResult.rows.map(item => ({
@@ -73,7 +77,9 @@ export async function generateInvoiceFromRecurring(template: RecurringInvoiceRow
 
     // Get user's bank details for QR code
     const userResult = await query(
-      'SELECT bank_account, bank_code, language FROM users WHERE id = $1',
+      `SELECT bank_account, bank_code, language, company_dic, vat_payer,
+        vat_filing_profile->>'status' AS vat_filing_status,
+        vat_filing_profile->>'effectiveFrom' AS vat_effective_from FROM users WHERE id = $1`,
       [template.user_id]
     );
     const user = userResult.rows[0];
@@ -142,10 +148,7 @@ export async function generateInvoiceFromRecurring(template: RecurringInvoiceRow
     }
 
     // Advance next_generation_date by one month (day_of_month is 1-28, safe for all months)
-    // Use string parsing to avoid timezone issues with Date objects
-    const nextDateStr = template.next_generation_date instanceof Date
-      ? template.next_generation_date.toISOString().split('T')[0]
-      : String(template.next_generation_date);
+    const nextDateStr = documentDate(template.next_generation_date);
     const [curYear, curMonth] = nextDateStr.split('-').map(Number);
     const newMonth = curMonth === 12 ? 1 : curMonth + 1;
     const newYear = curMonth === 12 ? curYear + 1 : curYear;
@@ -154,18 +157,30 @@ export async function generateInvoiceFromRecurring(template: RecurringInvoiceRow
     const nextGenStr = `${newYear}-${String(newMonth).padStart(2, '0')}-${String(safeDay).padStart(2, '0')}`;
 
     await query(
-      'UPDATE recurring_invoices SET next_generation_date = $1, updated_at = CURRENT_TIMESTAMP WHERE id = $2',
-      [nextGenStr, template.id]
+      'UPDATE recurring_invoices SET next_generation_date = $1, updated_at = CURRENT_TIMESTAMP WHERE id = $2 AND user_id = $3',
+      [nextGenStr, template.id, template.user_id]
     );
 
     log.info(`  Generated invoice ${invoice.invoice_number} from recurring template ${template.id}`);
 
-    // Auto-send if enabled
-    if (template.auto_send) {
+    // A template can outlive a registration change. Preserve the agreed
+    // prices and leave a conflicting invoice as a draft for manual review.
+    const status = user && vatStatusOn(user, user.vat_payer, issueDate);
+    const needsVatReview = user?.vat_filing_status && (
+      (status === 'payer' && !user.company_dic?.trim()) ||
+      lines.some(line => {
+        if (line.vatTreatment === 'eu_service') return status === 'nonpayer' || !user.company_dic?.trim();
+        if (line.vatTreatment === 'reverse_charge') return status !== 'payer';
+        return line.vatTreatment === 'standard' && (line.vatRate > 0) !== (status === 'payer');
+      })
+    );
+    if (template.auto_send && needsVatReview) {
+      log.warn('Recurring invoice left in draft for VAT review');
+    } else if (template.auto_send) {
       try {
         const clientResult = await query(
-          'SELECT primary_email, secondary_email FROM clients WHERE id = $1',
-          [template.client_id]
+          'SELECT primary_email, secondary_email FROM clients WHERE id = $1 AND user_id = $2',
+          [template.client_id, template.user_id]
         );
         const client = clientResult.rows[0];
         if (client) {
@@ -215,7 +230,7 @@ async function checkAndGenerateRecurring(): Promise<void> {
 
     try {
       log.info('Checking recurring invoices...');
-      const today = new Date().toISOString().split('T')[0];
+      const today = todayInPrague();
 
       const templates = await query(
         `SELECT * FROM recurring_invoices

@@ -20,7 +20,7 @@ Registration, login, and password reset requests trim surrounding email whitespa
 - `POST /api/auth/me/logo` - Upload user logo (multipart form data; PNG/JPEG, at most 2 MB and 16 megapixels; decoded and normalized to PNG)
 - `DELETE /api/auth/me/logo` - Delete user logo
 
-Both `GET /api/auth/me` and `PUT /api/auth/me` responses include read-only `vatFilingStatus` (`payer`, `identified`, `nonpayer`, or `null` before taxpayer setup), alongside `vatPayer`. This exposes only the saved registration status, not the taxpayer profile. Update that status through `/api/vat-filings/profile`; ordinary profile updates preserve it. The Settings VAT filing card is visible when `vatPayer` is true or `vatFilingStatus` is `identified`. Accountant ZIP exports remain available to all users.
+Both `GET /api/auth/me` and `PUT /api/auth/me` return read-only `vatFilingStatus` (`payer`, `identified`, `nonpayer`, or `null`) and `vatFilingEffectiveFrom` (`YYYY-MM-DD` or `null`). `vatPayer` reflects the registration in force today in Prague. Undated legacy profiles use the existing flag. Once a status has been saved, change it through `/api/vat-filings/profile`. A company or language update cannot override it. The filing identity and personal VAT ID stay separate from the company details.
 
 ## Clients
 
@@ -48,6 +48,8 @@ Both `GET /api/auth/me` and `PUT /api/auth/me` responses include read-only `vatF
 - `POST /api/invoices/preview` - Render unsaved invoice form data as `{ pdfBase64 }` using the same PDF template. Accepts optional owner-scoped `invoiceId` (to retain an existing number), optional `clientId`, date-only `issueDate`/`dueDate`/`deliveryDate`, `currency`, `vatRate`, `notes`, and `items` (up to 500). Missing clients/dates and blank descriptions are displayed as draft placeholders; quantities/prices may be zero while editing. Invalid supplied values return 400, inaccessible clients/invoices return 404. Calculates amounts on the server and loads the authenticated supplier profile. Creates no invoice, allocates no number, and sends no email; EUR conversion may populate the exchange-rate cache. Unsaved new invoices show a QR placeholder until a payment reference exists. Responses use `Cache-Control: no-store`.
 
 EUR invoices include `exchangeRate` (CNB rate at issue date) and `totalCzk` (converted CZK equivalent) in responses. These are auto-fetched from the Czech National Bank when the invoice is created or updated. Dashboard totals and paušální daň tracking use the CZK equivalent for EUR invoices.
+
+The preview, PDF and ISDOC use the supplier status at `deliveryDate` (fallback `issueDate`). Identified persons show their company DIČ for EU-service lines. For taxed EUR invoices the PDF shows VAT in CZK per rate. PDF VAT, ISDOC local amounts, `issued-vat.csv` and the ZIP VAT register use the CNB rate for the tax point. The issue-date grand total remains unchanged in `issued-invoices.csv`. An unavailable required rate returns 400.
 
 ### Per-line VAT
 
@@ -80,7 +82,7 @@ CSV uses UTF-8 with BOM, semicolons, quoted cells and decimal points. Formula-li
 
 The DPH preparation files use the same document selection and date basis as the main export; issue-date selection is flagged for review. Missing tax-point dates fall back to issue dates and are flagged. Previously auto-filled dates cannot be distinguished from confirmed dates. Expense tax-point dates do not establish a deduction claim period. Received treatment and every document's jurisdiction are `unclassified`; received deduction status is `unreviewed`. Received amounts are **recorded VAT**, not deductible input VAT, and no VAT payable is calculated. Missing counterparty DIČ is a review item, not an assertion that every transaction requires DIČ.
 
-DPH CZK conversion uses the stored positive EUR/CZK rate (1 for CZK), rounding base and VAT separately per invoice line as in ISDOC, or per expense rate bucket. Summary amounts sum the rounded register amounts, preserving recorded VAT rather than recalculating tax from rates. Missing/invalid rates or malformed groups retain original data but leave CZK amounts blank and exclude the group from CZK sums. Affected summary rows have `czk_totals_status=incomplete` and an `excluded_group_count`; if no group was convertible, sums are blank, not zero. `complete` describes conversion coverage only, not filing readiness. Stored-total mismatches are flagged for review; the register still shows the recorded bases and VAT. Existing invoice/ISDOC validation continues to abort the ZIP on fatal errors, including missing issued-invoice EUR rates. DPH reports do not bypass it.
+DPH CZK conversion uses the tax-point rate for taxed EUR invoices and the stored rate for other documents (1 for CZK), rounding base and VAT separately per invoice line as in ISDOC, or per expense rate bucket. Summary amounts sum the rounded register amounts, preserving recorded VAT rather than recalculating tax from rates. Missing/invalid rates or malformed groups retain original data but leave CZK amounts blank and exclude the group from CZK sums. Affected summary rows have `czk_totals_status=incomplete` and an `excluded_group_count`; if no group was convertible, sums are blank, not zero. `complete` describes conversion coverage only, not filing readiness. Stored-total mismatches are flagged for review; the register still shows the recorded bases and VAT. Existing invoice/ISDOC validation continues to abort the ZIP on fatal errors, including missing issued-invoice EUR rates. DPH reports do not bypass it.
 
 Expense DPH rows use the stored `vat_breakdown` buckets, preserving mixed rates and supplier-recorded rounding. Only legacy expenses without a breakdown fall back to the document-level rate, base and VAT.
 
@@ -101,6 +103,8 @@ Errors: `400` invalid dates/tax data, missing EUR rate or inconsistent invoice t
 - `DELETE /api/recurring-invoices/:id` - Delete template
 - `POST /api/recurring-invoices/:id/toggle` - Toggle active/paused
 - `POST /api/recurring-invoices/:id/generate-now` - Generate invoice immediately
+
+Schedule dates are returned as `YYYY-MM-DD`. Changing the start date or day of month recalculates the first scheduled date on or after the start and after today in Prague. A registered user's recurring invoice stays in draft if the VAT treatment, standard rate or required company DIČ conflicts with the effective registration. Review and update the template manually.
 
 ## Expenses
 
@@ -154,7 +158,7 @@ All `/api/vat-filings` routes require authentication and operate only on the cur
 
 | Method and path | Behavior |
 | --- | --- |
-| `GET /api/vat-filings/workspace` | Taxpayer profile, VAT-payer flag and normalized documents with source fingerprints and reviewed metadata, plus editable `profileDefaults` and `profileSourceAddress` from the existing user profile (not confirmed filing data). Attachments and credentials are excluded. |
+| `GET /api/vat-filings/workspace` | Taxpayer profile, configured VAT-payer flag (including future registrations) and normalized documents with source fingerprints and reviewed metadata, plus editable `profileDefaults` and `profileSourceAddress` from the existing user profile (not confirmed filing data). Attachments and credentials are excluded. |
 | `GET /api/vat-filings/code-lists` | Bundled official offices, branches, countries and activity codes overlapping the supported period for editing. |
 | `PUT /api/vat-filings/profile` | Replace the filing profile; synchronizes `vat_payer` while preserving unrelated company settings. |
 | `PUT /api/vat-filings/documents/:direction/:id` | Save explicit tax review; direction is `issued` or `received`. Requires current source `fingerprint`. Received documents may include `buckets`; the breakdown and metadata are saved atomically against the updated fingerprint, preserving historical totals. |
@@ -168,9 +172,11 @@ All `/api/vat-filings` routes require authentication and operate only on the cur
 
 `period` accepts `2026-01` through `2027-12` or `2026-Q1` through `2027-Q4`. `type` is `DPHDP3`, `DPHKH1` or `DPHSHV`. `mode` defaults to `original`; `replacement` is supported only for return/KH before the ordinary deadline. Unsupported subsequent/supplementary workflows cannot generate XML.
 
-Profile fields: `status` (`nonpayer`, `payer`, `identified`), `personType` (`individual`, `legal`, with legal persons blocked at review), `frequency` (`monthly`, `quarterly`), `vatId`, `firstName`, `lastName`, `street`, `houseNumber`, optional `houseOrientation`, `city`, `postcode`, `taxOffice`, `taxOfficeBranch`, `activityCode`, `email`, and `effectiveFrom` (`YYYY-MM-DD`, or empty while completing setup). Identity and code-list business validation occurs during review, allowing incomplete profiles to be saved for later completion.
+Profile fields: `status` (`nonpayer`, `payer`, `identified`), `personType` (`individual`, `legal`, with legal persons blocked at review), `frequency` (`monthly`, `quarterly`), `vatId`, `firstName`, `lastName`, `street`, `houseNumber`, optional `houseOrientation`, `city`, `postcode`, `taxOffice`, `taxOfficeBranch`, `activityCode`, `email`, and `effectiveFrom` (`YYYY-MM-DD`, required for payers and identified persons). A quarterly payer can supply the optional numeric `quarterlyApprovalYear` only for the year immediately after registration. Confirm it only with a tax office decision. Quarterly review is blocked in the registration year and requires this confirmation in the following year. Identity and code-list business validation occurs during review, allowing incomplete profiles to be saved for later completion.
 
 Document review fields: `classification` (`domestic`, `domestic_reverse_charge`, `eu_service`, `nonpayer_domestic`, `unsupported`), `country`, `vatId`, `counterpartyType` (`business`, `consumer`), `documentKind` (`ordinary`, `advance`, `correction`, `other`), `taxPoint`, `receivedDate`, `reference`, `deduction` (`unknown`, `full`, `none`, `partial`), `deductibleTax` (CZK), `claimPeriod`, `reverseChargeCode`, `exchangeRate`, `exchangeRateDate`, `exchangeRateSource` (`cnb`, `recorded`) and current source `fingerprint`. Dates use `YYYY-MM-DD` or empty strings where inapplicable. The server sets `reviewedFingerprint`; it does not accept it as proof of review from the caller. Unsupported choices save successfully but produce actionable blockers.
+
+For a payer's purchase from a Czech nonpayer, use `nonpayer_domestic`, `CZ`, receipt date, zero rate and tax, `deduction: "none"`, zero deductible tax and an empty claim period. It contributes no return or control statement amounts. Domestic VAT that differs from base times rate triggers `recorded_tax_review` without replacing the recorded tax. Positive tax without a base or rate blocks review.
 
 For received documents with a full or proportional claim, the following fields extend the existing JSON metadata. Omit inapplicable fields.
 
@@ -182,7 +188,7 @@ For received documents with a full or proportional claim, the following fields e
 
 For a partial, registration or fixed-asset claim, send a numeric `deductibleTax` placeholder (zero is sufficient). The server replaces it with the amount calculated from the source breakdown and reviewed conversion and checks it again at export. Saved validation includes `xsd.schemaVersion` for the bundled validator alongside the export structure recorded in `schema_version`.
 
-Malformed input returns 400, absent or other-user records 404, stale source/preview 409, and blocked filing or mismatched historical breakdown totals 422. A return starting mid-period includes `review.partialPeriod` with inclusive ISO dates `from` and `to` for the XML header. KH and SH use the full period. Reviews distinguish `blocker` and `warning`, include document/field references, calculated return rows, statement sections and reconciliation checks. XML schema failures block generation. Saved validation identifies local XSD validation separately from `epoImportVerified: false`; it never asserts submission.
+Malformed input returns 400, absent or other-user records 404, stale source/preview 409, and blocked filing or mismatched historical breakdown totals 422. A return starting mid-period includes `review.partialPeriod` with inclusive ISO dates `from` and `to` for the XML header. KH and SH use the full period. If blockers prevent a decision about a form, its reason is `review_required` instead of `no_activity`. Reviews distinguish `blocker` and `warning`, include document/field references, calculated return rows, statement sections and reconciliation checks. XML schema failures block generation. Saved validation identifies local XSD validation separately from `epoImportVerified: false`; it never asserts submission.
 
 The `unpaid_adjustment` blocker checks earlier domestic deductions against the §74b deadline and payment date, including historical periods and the later repayment period. Quarterly payers may settle through the applicable quarter end. Paid records without a valid payment date remain flagged; EU-service and domestic reverse-charge purchases are excluded from this check. See [the correction limitations](vat-filings.md#corrections-and-explicit-limitations).
 

@@ -16,6 +16,7 @@ import {
   FileText,
   Users,
   CreditCard,
+  Download,
   Settings,
   LogOut,
   User,
@@ -84,6 +85,7 @@ export default function Layout() {
 
   const navItems = [
     ...baseNavItems,
+    { path: '/exports', icon: Download, label: t('nav.exports') },
     ...(calculatorEnabled ? [{ path: '/calculator', icon: Calculator, label: t('nav.calculator') }] : []),
     { path: '/settings', icon: Settings, label: t('nav.settings') },
   ];
@@ -105,11 +107,13 @@ export default function Layout() {
         <nav className="flex-1 p-3 space-y-1 overflow-y-auto">
           {navItems.map((item) => {
             const isActive = location.pathname === item.path ||
+              (item.path === '/exports' && location.pathname === '/vat-filings') ||
               (item.path !== '/' && location.pathname.startsWith(item.path));
 
             return (
               <Link
                 key={item.path}
+                aria-current={isActive ? 'page' : undefined}
                 to={item.path}
                 className={`flex items-center gap-3 px-3 py-2 rounded-[10px] text-sm transition-colors ${
                   isActive

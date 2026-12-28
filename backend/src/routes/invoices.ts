@@ -580,6 +580,7 @@ invoiceRouter.get('/:id/pdf', async (req: AuthRequest, res: Response) => {
     res.setHeader('Content-Disposition', `attachment; filename="invoice-${req.params.id}.pdf"`);
     res.send(pdfBuffer);
   } catch (error) {
+    if (error instanceof ExportError) return res.status(error.status).json({ error: error.message });
     console.error('Generate PDF error:', error);
     res.status(500).json({ error: 'Failed to generate PDF' });
   }

@@ -1,3 +1,4 @@
+import { needsVatReview, payerAtTaxPoint, pragueDate } from '../utils/invoiceVat';
 import { useState, useEffect } from 'react';
 import { useParams, useNavigate } from 'react-router-dom';
 import { useTranslation } from 'react-i18next';
@@ -33,16 +34,29 @@ export default function RecurringInvoiceCreate() {
     vatRate: 21,
     notes: '',
     dayOfMonth: 1,
-    startDate: new Date().toISOString().split('T')[0],
+    startDate: pragueDate(),
     endDate: '',
     paymentTerms: 14,
     autoSend: false,
   });
 
+  // Match the server's first scheduled day. A future start is inclusive.
+  const today = pragueDate();
+  const start = formData.startDate || today;
+  const first = start > today ? start : today;
+  const candidate = first.slice(0, 7) + '-' + String(formData.dayOfMonth).padStart(2, '0');
+  const cursor = new Date(candidate + 'T00:00:00');
+  if (candidate < start || candidate <= today) cursor.setMonth(cursor.getMonth() + 1);
+  const nextThree = [0, 1, 2].map(offset =>
+    new Date(cursor.getFullYear(), cursor.getMonth() + offset, cursor.getDate()));
+  const taxPoint = cursor.toLocaleDateString('sv-SE');
+  const payer = payerAtTaxPoint(user, taxPoint);
+  // Only inherited rates change with the date. Preserve explicit line choices and saved amounts.
+  const defaultRate = isEdit || payer ? formData.vatRate : 0;
   const {
     items, setItems, handleItemChange, addItem, removeItem,
     subtotal, vatAmount, total,
-  } = useLineItems(formData.vatRate);
+  } = useLineItems(defaultRate);
 
   useEffect(() => {
     loadData();
@@ -82,7 +96,7 @@ export default function RecurringInvoiceCreate() {
       } else {
         setFormData(prev => ({
           ...prev,
-          vatRate: user?.vatPayer === false ? 0 : (settings.defaultVatRate ?? 21),
+          vatRate: settings.defaultVatRate ?? 21,
           paymentTerms: settings.defaultPaymentTerms ?? 14,
         }));
       }
@@ -121,7 +135,7 @@ export default function RecurringInvoiceCreate() {
     try {
       const payload = {
         ...formData,
-        vatRate: Number(formData.vatRate),
+        vatRate: Number(defaultRate),
         dayOfMonth: Number(formData.dayOfMonth),
         paymentTerms: Number(formData.paymentTerms),
         endDate: formData.endDate || undefined,
@@ -129,7 +143,7 @@ export default function RecurringInvoiceCreate() {
           ...item,
           quantity: Number(item.quantity),
           unitPrice: Number(item.unitPrice),
-          vatRate: (item.vatTreatment === 'exempt' || item.vatTreatment === 'eu_service') ? 0 : Number(item.vatRate ?? formData.vatRate),
+          vatRate: (item.vatTreatment === 'exempt' || item.vatTreatment === 'eu_service') ? 0 : Number(item.vatRate ?? defaultRate),
         })),
       };
 
@@ -166,19 +180,6 @@ export default function RecurringInvoiceCreate() {
   // Inline control inside the schedule sentence
   const inlineControl = 'bg-surface text-text border border-border-strong rounded-[9px] px-2.5 py-1 text-sm focus:outline-hidden focus:border-accent align-baseline';
   const selectedClient = clients.find(c => c.id === formData.clientId);
-
-  // Preview: the next three issue dates, so the rule is confirmed in plain dates
-  const nextThree = (() => {
-    const dates: Date[] = [];
-    const from = formData.startDate ? new Date(formData.startDate) : new Date();
-    const cursor = new Date(from.getFullYear(), from.getMonth(), Number(formData.dayOfMonth));
-    if (cursor < from) cursor.setMonth(cursor.getMonth() + 1);
-    for (let i = 0; i < 3; i++) {
-      dates.push(new Date(cursor));
-      cursor.setMonth(cursor.getMonth() + 1);
-    }
-    return dates;
-  })();
 
   return (
     <div className="pb-28 lg:pb-0">
@@ -267,7 +268,7 @@ export default function RecurringInvoiceCreate() {
             <CalendarClock className="h-4 w-4 text-text-muted shrink-0 mt-0.5" />
             <p className="text-xs text-text-muted tabular-nums">
               {t('recurring.create.nextThree', {
-                dates: nextThree.map(d => formatDate(d.toISOString())).join(' · '),
+                dates: nextThree.map(d => formatDate(d)).join(' · '),
               })}
               {selectedClient && <> — {selectedClient.companyName}</>}
             </p>
@@ -339,13 +340,18 @@ export default function RecurringInvoiceCreate() {
         </div>
 
         {/* Items */}
+        {needsVatReview(user, taxPoint, items, defaultRate) && (
+          <p role="alert" className="rounded-xl bg-accent-tint p-3 text-sm text-text">
+            {t(formData.autoSend ? 'tax.autoSendReview' : 'tax.registrationReview')}
+          </p>
+        )}
         <InvoiceItemsEditor
           items={items}
           onItemChange={handleItemChange}
           onAddItem={addItem}
           onRemoveItem={removeItem}
-          vatRate={formData.vatRate}
-          showVat={user?.vatPayer !== false}
+          vatRate={defaultRate}
+          showVat={payer}
           subtotal={subtotal}
           vatAmount={vatAmount}
           total={total}

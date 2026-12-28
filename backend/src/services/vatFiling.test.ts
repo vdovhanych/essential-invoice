@@ -36,6 +36,43 @@ describe('VAT filing calculations', () => {
     d.metadata!.counterpartyType = 'consumer';
     expect(review([d]).statement[0].section).toBe('A5');
   });
+  it('keeps a confirmed domestic nonpayer purchase outside the return and KH', async () => {
+    const d = doc({
+      direction: 'received', status: 'unpaid', lines: [],
+      base: 12000, total: 12000, tax: 0,
+      buckets: [{ rate: 0, base: 12000, tax: 0 }],
+    });
+    Object.assign(d.metadata!, { classification: 'nonpayer_domestic', vatId: '' });
+    const r = review([d]);
+    expect(r.issues.filter(i => i.severity === 'blocker')).toEqual([]);
+    expect(r.rows[63].tax).toBe(0);
+    expect(r.statement).toEqual([]);
+    expect(review([d], 'DPHKH1').applicable).toBe(false);
+    const xml = generateFilingXml(r, profile, '2026-09-01');
+    expect((await validateFilingXml('DPHDP3', xml)).valid).toBe(true);
+    for (const change of [
+      { deduction: 'unknown' }, { deduction: 'full' }, { country: 'DE' },
+      { claimPeriod: '2026-08' }, { receivedDate: '' }, { deductibleTax: 1 },
+    ]) {
+      const altered = structuredClone(d);
+      Object.assign(altered.metadata!, change);
+      expect(review([altered]).issues.some(i => i.severity === 'blocker')).toBe(true);
+    }
+    d.tax = 1;
+    expect(review([d]).issues.map(i => i.code)).toContain('nonpayer_tax');
+    d.direction = 'issued';
+    d.tax = 0;
+    expect(review([d]).issues.map(i => i.code)).toContain('nonpayer_tax');
+  });
+
+  it('blocks VAT recorded on a bucket without a base or a rate', () => {
+    const d = doc({ direction: 'received', buckets: [
+      { rate: 21, base: 10000, tax: 2000 }, { rate: 0, base: 0, tax: 100 },
+    ] });
+    Object.assign(d.metadata!, { deduction: 'full', deductibleTax: 2100, claimPeriod: '2026-08' });
+    expect(review([d]).issues.map(i => i.code)).toContain('breakdown');
+  });
+
   it('never treats historical recorded VAT as a deduction', () => {
     const d = doc({ direction: 'received', metadata: null });
     const r = review([d]);
@@ -63,6 +100,9 @@ describe('VAT filing calculations', () => {
     expect(r.rows[40].tax).toBe(21);
     expect(r.rows[41].tax).toBe(12);
     expect(r.statement[0].attributes.dan1).toBe(21.01);
+    expect(r.issues).toContainEqual(expect.objectContaining({
+      code: 'recorded_tax_review', documentId: d.id, severity: 'warning',
+    }));
   });
   it('blocks partial deductions without a ratio, stale reviews, advances and unknown classifications', () => {
     for (const [key, value, code] of [
@@ -101,6 +141,24 @@ describe('VAT filing calculations', () => {
       true,
     );
   });
+  it('keeps the same per-line CZK rounding as ISDOC in the domestic control statement', () => {
+    const line = { base: 0.24, tax: 0.05, rate: 21, treatment: 'standard', code: '' };
+    const d = doc({
+      currency: 'EUR', base: 0.48, tax: 0.1, total: 0.58, lines: [line, line],
+      buckets: [{ base: 0.48, tax: 0.1, rate: 21 }],
+    });
+    d.metadata!.exchangeRate = 24.321;
+    const r = review([d], 'DPHKH1');
+    expect(r.statement[0].attributes).toMatchObject({ zakl_dane1: 11.68, dan1: 2.44 });
+    expect(r.reconciliation.every(x => x.passed)).toBe(true);
+  });
+
+  it('does not imply there was no KH activity while a document still needs review', () => {
+    const result = review([doc({ metadata: null })], 'DPHKH1');
+    expect(result.reason).toBe('review_required');
+    expect(review([], 'DPHKH1').reason).toBe('no_activity');
+  });
+
   it('converts EUR using reviewed tax-point rate, not the dashboard rate', () => {
     const d = doc({ currency: 'EUR', exchangeRate: 20 });
     Object.assign(d.metadata!, { exchangeRate: 25 });
