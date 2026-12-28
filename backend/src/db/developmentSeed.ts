@@ -97,8 +97,29 @@ function coreInvoices(today: string): Invoice[] {
   ];
 }
 
+function januaryCarInvoices(): Invoice[] {
+  // The dashboard groups paid invoices by payment month. Both accounts were non-payers throughout 2026.
+  const revenue = [82000, 95000, 107000, 93000, 115000, 105000, 68000, 84000, 110000, 120000, 128000, 93000];
+  const history = revenue.map((amount, index): Invoice => {
+    const month = String(index + 1).padStart(2, '0');
+    return {
+      key: `nonpayer-2026-${month}`, classification: 'nonpayer_domestic', status: 'paid',
+      issue: `2026-${month}-05`, due: `2026-${month}-19`, paid: `2026-${month}-15`,
+      items: [item(`Vývoj softwaru – ${month}/2026`, amount)],
+    };
+  });
+  return [
+    ...history,
+    {
+      key: 'january-vat-sale', classification: 'domestic', status: 'paid',
+      issue: '2027-01-27', due: '2027-02-10', paid: '2027-01-29',
+      items: [item('Vývoj softwaru – leden 2027', 100000, 1, 21)],
+    },
+  ];
+}
+
 function taxInvoices(scenario: SeedScenario): Invoice[] {
-  if (scenario === 'car_before' || scenario === 'car_after') return [];
+  if (scenario === 'car_before' || scenario === 'car_after') return januaryCarInvoices();
   if (scenario === 'registration') {
     const previousDay = shiftSeedDate(REGISTRATION_DATE, -1);
     return [

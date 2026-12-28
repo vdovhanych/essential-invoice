@@ -59,7 +59,7 @@ describe.skipIf(!urlString)('development scenarios on PostgreSQL', () => {
     const { validateFilingXml } = await import('../services/vatFilingXml');
     const { generateAccountantExport, validatePeriod } = await import('../services/accountantExport');
     const invoices = (await pool.query('SELECT * FROM invoices WHERE user_id=ANY($1::uuid[])', [ids])).rows;
-    expect(invoices).toHaveLength(21);
+    expect(invoices).toHaveLength(47);
     expect(invoices.filter(i => i.user_id === core)).toHaveLength(10);
     expect(new Set(invoices.filter(i => i.user_id === core).map(i => i.status))).toEqual(new Set(['paid', 'sent', 'overdue', 'draft', 'cancelled']));
     const ownerRows = (await pool.query('SELECT company_ico,password_hash FROM users WHERE id=ANY($1::uuid[])', [ids])).rows;
@@ -112,7 +112,7 @@ describe.skipIf(!urlString)('development scenarios on PostgreSQL', () => {
     expect(reviewFiling(io, '2026-08', 'DPHKH1').applicable).toBe(false);
     expect(reviewFiling(io, '2026-08', 'DPHDP3').rows['5'].tax).toBeGreaterThan(0);
     const versions = (await pool.query('SELECT * FROM vat_filing_versions WHERE user_id=ANY($1::uuid[])', [ids])).rows;
-    expect(versions).toHaveLength(10);
+    expect(versions).toHaveLength(11);
     for (const version of versions) {
       expect(version.validation.epoImportVerified).toBe(false);
       expect((await validateFilingXml(version.filing_type, version.xml)).valid).toBe(true);
@@ -204,8 +204,9 @@ describe.skipIf(!urlString)('development scenarios on PostgreSQL', () => {
     expect(history[1].xml).not.toContain('zdobd_od');
   });
 
-  it('compares the same January car delivered before and after registration without duplicating VAT', async () => {
+  it('shows 2026 non-payer revenue and a taxable January sale alongside either car deduction', async () => {
     const { selectSeedScenarios } = await import('./developmentSeed');
+    const { dashboardRouter } = await import('../routes/dashboard');
     const { loadFilingSnapshot } = await import('../services/vatFilingData');
     const { reviewFiling } = await import('../services/vatFiling');
     const pair = await seed(pool, { ...options, email: secondEmail, scenarios: selectSeedScenarios('january') });
@@ -215,8 +216,40 @@ describe.skipIf(!urlString)('development scenarios on PostgreSQL', () => {
       const effectiveFrom = after ? '2027-01-15' : '2027-01-25';
       const snapshot = await loadFilingSnapshot(pool, userId);
       expect(snapshot.profile).toMatchObject({ status: 'payer', frequency: 'monthly', effectiveFrom });
-      expect(snapshot.documents).toHaveLength(1);
-      const car = snapshot.documents[0];
+      expect(snapshot.documents).toHaveLength(14);
+      const priorSales = snapshot.documents.filter(d => d.direction === 'issued' && d.issueDate.startsWith('2026-'));
+      expect(priorSales).toHaveLength(12);
+      for (const sale of priorSales) {
+        expect(sale).toMatchObject({
+          status: 'paid', tax: 0, total: sale.base, buckets: [{ rate: 0, tax: 0 }],
+          metadata: { classification: 'nonpayer_domestic' },
+        });
+      }
+      const sale = snapshot.documents.find(d => d.number === 'FV20270101')!;
+      expect(sale).toMatchObject({
+        direction: 'issued', deliveryDate: '2027-01-27', status: 'paid', paidAt: '2027-01-29',
+        base: 100000, tax: 21000, total: 121000, buckets: [{ rate: 21, base: 100000, tax: 21000 }],
+        metadata: { classification: 'domestic', taxPoint: '2027-01-27' },
+      });
+
+      const app = express();
+      app.use((req, _res, next) => { Object.assign(req, { userId }); next(); });
+      app.use('/dashboard', dashboardRouter);
+      const { body } = await request(app).get('/dashboard').expect(200);
+      const revenue: { month: string; revenue: number; invoiceCount: number }[] = body.monthlyRevenue;
+      expect(revenue).toHaveLength(13);
+      for (const [index, entry] of revenue.entries()) {
+        const month = new Date(entry.month);
+        expect([month.getFullYear(), month.getMonth()]).toEqual(index < 12 ? [2026, index] : [2027, 0]);
+        expect(entry.invoiceCount).toBe(1);
+        expect(entry.revenue).toBeGreaterThan(0);
+      }
+      const amounts = revenue.slice(0, 12).map(r => r.revenue);
+      expect(new Set(amounts).size).toBeGreaterThan(1);
+      expect(amounts.reduce((sum, amount) => sum + amount, 0)).toBe(1200000);
+      expect(revenue[12].revenue).toBe(121000);
+
+      const car = snapshot.documents.find(d => d.number === 'N-AUTO')!;
       expect(car).toMatchObject({
         direction: 'received', number: 'N-AUTO', deliveryDate: '2027-01-20', total: 1210000,
         metadata: {
@@ -229,20 +262,28 @@ describe.skipIf(!urlString)('development scenarios on PostgreSQL', () => {
       const jan = reviewFiling(snapshot, '2027-01', 'DPHDP3');
       expect(jan.issues.filter(i => i.severity === 'blocker')).toEqual([]);
       expect(jan.partialPeriod).toEqual({ from: effectiveFrom, to: '2027-01-31' });
+      expect(jan.rows[1]).toMatchObject({ base: 100000, tax: 21000, documents: [sale.id] });
+      expect(jan.rows[50]).toBeUndefined();
+      expect(jan.rows[51]).toBeUndefined();
       expect(jan.rows[after ? 40 : 45].tax).toBe(210000);
       expect(jan.rows[after ? 45 : 40]).toBeUndefined();
       expect(jan.rows[47]).toMatchObject({ base: 1000000, tax: 210000 });
-      expect(jan.rows[65].tax).toBe(210000);
+      expect(jan.rows[65].tax).toBe(189000);
       const kh = reviewFiling(snapshot, '2027-01', 'DPHKH1');
-      expect(kh.applicable).toBe(after);
-      expect(kh.statement.map(r => r.section)).toEqual(after ? ['B2'] : []);
+      expect(kh.applicable).toBe(true);
+      expect(kh.statement.map(r => r.section).sort()).toEqual(after ? ['A4', 'B2'] : ['A4']);
+      expect(kh.statement.find(r => r.section === 'A4')).toMatchObject({
+        documents: [sale.id], attributes: { zakl_dane1: 100000, dan1: 21000 },
+      });
       const history = (await pool.query(
         'SELECT filing_type,xml FROM vat_filing_versions WHERE user_id=$1 AND period=$2 ORDER BY filing_type',
         [userId, '2027-01'],
       )).rows;
-      expect(history.map(r => r.filing_type)).toEqual(after ? ['DPHDP3', 'DPHKH1'] : ['DPHDP3']);
+      expect(history.map(r => r.filing_type)).toEqual(['DPHDP3', 'DPHKH1']);
       expect(history[0].xml).toContain(after ? 'odp_tuz23_nar="210000"' : 'odp_rez_nar="210000"');
       expect(history[0].xml).toContain('od_maj="210000"');
+      expect(history[1].xml).toContain('VetaA4');
+      expect(history[1].xml.includes('VetaB2')).toBe(after);
       if (after) expect(history[1].xml).toContain('pomer="N"');
       const feb = reviewFiling(snapshot, '2027-02', 'DPHDP3');
       expect(feb.rows[47]).toBeUndefined();

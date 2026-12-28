@@ -116,10 +116,10 @@ example bank account; do not send their invoices or submit their filings.
 | `vat` | `vat_` supplied email | Monthly payer, August 2026: mixed 21/12% domestic sales; KH exactly/above CZK 10,000 and consumer cases; grouped haléř VAT; construction reverse charge code 4; EU B2B EUR service; mixed supplier-recorded tax with full deduction and a no-deduction expense |
 | `identified` | `identified_` supplied email | August 2026 EU services supplied/received, self-assessed liability with no deduction; domestic nonpayer activity; no KH |
 | `registration` | `registration_` supplied email | First monthly return for 15–31 January 2027, sales on both sides of registration, a December car, pending stock and full and proportional deductions |
-| `car_after` | `car_after_` supplied email | Registration on 15 January 2027, car delivered on 20 January, ordinary deduction and KH B2 |
-| `car_before` | `car_before_` supplied email | Registration on 25 January 2027, same car delivered on 20 January, §79 deduction and no KH |
+| `car_after` | `car_after_` supplied email | Registration on 15 January 2027, car delivered on 20 January, ordinary deduction, KH A4 and B2 |
+| `car_before` | `car_before_` supplied email | Registration on 25 January 2027, same car delivered on 20 January, §79 deduction, KH A4 only |
 | `january` | both car accounts | Create the two [January car examples](#january-car-examples) together alongside existing logins |
-| `all` | all six accounts | Entire set is created atomically, including ten locally validated saved filing versions |
+| `all` | all six accounts | Entire set is created atomically, including eleven locally validated saved filing versions |
 
 Invoice numbering follows `FVYYYYMM##`; `notes` / expense `description` contain stable
 `Seed: ...` labels. CZK invoices include SPAYD/QR data; EUR amounts use a fixed synthetic
@@ -129,10 +129,10 @@ is disabled, and the recurring template has both `active=false` and `auto_send=f
 The regular app can still access external services if you configure or invoke them.
 
 Lifecycle dates are relative to `--date`. The `vat` and `identified` scenarios stay in
-**2026-08**. The registration and car examples stay in **2027-01** regardless of the development clock.
+**2026-08**. The registration and car examples use **2027-01** for their first return regardless of the development clock.
 Review fingerprints and applicable filing versions use the actual stored data. The seed
 checks the XML against bundled XSDs. The `vat` account has all three forms, `identified` has
-DPHDP3/DPHSHV, `registration` and `car_after` have DPHDP3/DPHKH1, and `car_before` has DPHDP3 only.
+DPHDP3/DPHSHV, and `registration`, `car_after` and `car_before` have DPHDP3/DPHKH1.
 No EPO submission or import is performed (`epoImportVerified=false`). Change a document to
 exercise stale-review/history behavior; do not edit immutable saved versions directly.
 
@@ -157,16 +157,26 @@ From the repository root, with the local disposable database initialized, run th
 (cd backend && SEED_CONFIRM_LOCAL=1 bun run seed --scenario january)
 ```
 
-Sign in with each address below using `password123` unless you set `SEED_PASSWORD`. In [VAT filings](http://localhost:5173/vat-filings?section=review), select **2027-01**, **VAT return**, **Original**, then **Calculate and validate**. Compare the return and control statement with **Saved versions**. The [Financial Administration calendar](https://financnisprava.gov.cz/cs/danovy-kalendar.aspx?month=0&year=2027) lists 25 February 2027 as the January filing deadline. Never submit the synthetic XML.
+If you already created these accounts, use a fresh email to keep your existing data. This example creates `car_after_graf@example.invalid` and `car_before_graf@example.invalid`.
 
-Both accounts have just one domestic expense, `N-AUTO`. Delivery, tax point and first use are 20 January 2027. The invoice arrives on 21 January. The example assumes a direct purchase from a Czech VAT payer, no advance payments, exclusive use for taxable business supplies and no other transactions. The invoice has a CZK 1,000,000 base and CZK 210,000 VAT.
+```bash
+(cd backend && SEED_CONFIRM_LOCAL=1 bun run seed graf@example.invalid --scenario january)
+```
+
+Sign in using `password123` unless you set `SEED_PASSWORD`. Both accounts share the same transactions.
+
+- Select **2026** on the dashboard. Each month has one paid invoice issued as a non-payer, with CZK 1,200,000 in receipts for the year and zero VAT. These sales stay out of the January 2027 return.
+- The only expense is `N-AUTO` (CZK 1,000,000 plus CZK 210,000 VAT). Delivery, tax point and first use are 20 January 2027. The invoice arrives on 21 January. The example assumes a direct purchase from a Czech VAT payer, no advance payments and exclusive use for taxable business supplies.
+- On 27 January 2027 both accounts issue `FV20270101` for CZK 100,000 plus 21% VAT (CZK 21,000). The dashboard shows CZK 121,000 received on 29 January. The sale appears on row 1 and in control statement section A4.
+
+In [VAT filings](http://localhost:5173/vat-filings?section=review), select **2027-01**, **VAT return**, **Original**, then **Calculate and validate**. Compare the return and control statement with **Saved versions**. The [Financial Administration calendar](https://financnisprava.gov.cz/cs/danovy-kalendar.aspx?month=0&year=2027) lists 25 February 2027 as the January filing deadline. Never submit the synthetic XML.
 
 | Login | First return period | Deduction | Control statement |
 | --- | --- | --- | --- |
-| `car_after_test@example.invalid` | 15–31 January | Row 40, CZK 210,000 | One B2 entry with `pomer="N"` |
-| `car_before_test@example.invalid` | 25–31 January | Row 45, CZK 210,000 with §79(1) confirmed for business property held at registration | No KH for this purchase alone |
+| `car_after_test@example.invalid` | 15–31 January | Row 40, CZK 210,000 | A4 for the sale and B2 for the car with `pomer="N"` |
+| `car_before_test@example.invalid` | 25–31 January | Row 45, CZK 210,000 with §79(1) confirmed for business property held at registration | A4 for the sale only |
 
-Each return shows the asset once on row 47 and CZK 210,000 on row 65. February has no repeated deduction. For a fresh pair, supply another base email before `--scenario january`. The separate `registration` example below retains the December acquisition and mixed activity.
+Each return shows the asset once on row 47 and a CZK 189,000 refund on row 65 (CZK 210,000 input VAT less CZK 21,000 output VAT). February has no repeated deduction. The separate `registration` example below retains the December acquisition and mixed activity.
 
 #### Visual check of the first VAT return
 
