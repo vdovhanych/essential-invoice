@@ -3,16 +3,22 @@ import { render, screen, fireEvent } from '@testing-library/react';
 import { MemoryRouter } from 'react-router-dom';
 import RecurringInvoiceCreate from './RecurringInvoiceCreate';
 
-vi.mock('../context/AuthContext', () => ({
-  useAuth: () => ({ user: {
-    vatPayer: false, vatFilingStatus: 'payer', vatFilingEffectiveFrom: '2099-01-15', companyDic: 'CZ12345678',
-  } }),
-}));
+const authUser = { vatPayer: false, vatFilingStatus: 'payer', vatFilingEffectiveFrom: '2099-01-15', companyDic: 'CZ12345678' };
+vi.mock('../context/AuthContext', () => ({ useAuth: () => ({ user: authUser }) }));
 vi.mock('../utils/api', () => ({
   api: { get: async (url: string) => url === '/clients' ? [] : { defaultVatRate: 21 } },
 }));
 
+it('hides VAT choices and the tax summary for a nonpayer', async () => {
+  authUser.vatFilingStatus = 'nonpayer';
+  render(<MemoryRouter><RecurringInvoiceCreate /></MemoryRouter>);
+  expect(await screen.findByLabelText('Datum zahájení *')).toBeInTheDocument();
+  expect(screen.queryByRole('combobox', { name: 'DPH' })).not.toBeInTheDocument();
+  expect(screen.queryByText(/DPH|Základ daně/)).not.toBeInTheDocument();
+});
+
 it('defaults the rate on the first scheduled date and warns when an explicit rate prevents auto-send', async () => {
+  authUser.vatFilingStatus = 'payer';
   render(<MemoryRouter><RecurringInvoiceCreate /></MemoryRouter>);
   const start = await screen.findByLabelText('Datum zahájení *');
   fireEvent.change(start, { target: { value: '2099-01-01' } });

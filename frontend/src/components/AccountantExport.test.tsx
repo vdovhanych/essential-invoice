@@ -12,7 +12,20 @@ beforeEach(() => {
   vi.setSystemTime(new Date(2026, 8, 9, 12));
 });
 afterEach(() => vi.useRealTimers());
-const renderExport = () => render(<AccountantExport />);
+const renderExport = () => render(<AccountantExport showVat />);
+
+it('exports by issue date without VAT options for nonpayers', async () => {
+  const { rerender } = renderExport();
+  fireEvent.change(screen.getByLabelText('Vybrat doklady podle'), { target: { value: 'tax' } });
+  rerender(<AccountantExport showVat={false} />);
+  expect(screen.getByText('Období podle data vystavení')).toBeVisible();
+  expect(screen.queryByRole('combobox')).not.toBeInTheDocument();
+  fireEvent.click(screen.getByText('Co balíček obsahuje a jaká má omezení'));
+  expect(screen.queryAllByText(/DPH/)).toHaveLength(0);
+  fireEvent.click(screen.getByRole('button', { name: 'Stáhnout ZIP' }));
+  await waitFor(() => expect(toast.success).toHaveBeenCalled());
+  expect(api.download).toHaveBeenCalledWith('/exports/accountant?from=2026-08-01&to=2026-08-31&basis=issue', 'accountant-2026-08-01-2026-08-31.zip');
+});
 
 it('only offers the accountant package', () => {
   renderExport();

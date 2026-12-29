@@ -3,7 +3,7 @@ import { useTranslation } from 'react-i18next';
 import { Link } from 'react-router-dom';
 import { useAuth } from '../context/AuthContext';
 import { api } from '../utils/api';
-import { showVatNavigation } from '../utils/invoiceVat';
+import { showVatFeatures } from '../utils/invoiceVat';
 import { periodLabel } from '../utils/vatFilingForm';
 
 interface Result {
@@ -15,7 +15,7 @@ export default function VatPlacement({ direction, id }: { direction: 'issued' | 
   const { user } = useAuth();
   const { t, i18n } = useTranslation('vat');
   const [result, setResult] = useState<Result | null>(null);
-  const visible = showVatNavigation(user);
+  const visible = showVatFeatures(user);
   useEffect(() => {
     if (!visible) return;
     let active = true;

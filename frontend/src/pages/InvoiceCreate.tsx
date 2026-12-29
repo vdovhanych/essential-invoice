@@ -1,4 +1,4 @@
-import { needsVatReview, payerAtTaxPoint, pragueDate } from '../utils/invoiceVat';
+import { invoiceVatMode, needsVatReview, payerAtTaxPoint, pragueDate } from '../utils/invoiceVat';
 import { CollapsibleVatBreakdown } from '../components/VatBreakdown';
 import { useState, useEffect } from 'react';
 import { useParams, useNavigate, useSearchParams, Link } from 'react-router-dom';
@@ -58,6 +58,7 @@ export default function InvoiceCreate() {
     items, setItems, handleItemChange, addItem, removeItem,
     subtotal, vatAmount, total,
   } = useLineItems(defaultRate);
+  const vatMode = invoiceVatMode(user, items, defaultRate, payer);
 
   useEffect(() => {
     loadData();
@@ -348,19 +349,21 @@ export default function InvoiceCreate() {
                   </select>
                 </div>
               </div>
-              <label className="mt-3 flex items-center gap-2 text-xs text-text-muted cursor-pointer">
-                <input type="checkbox" checked={differentTaxDate}
-                  onChange={e => {
-                    setDifferentTaxDate(e.target.checked);
-                    if (e.target.checked) setFormData(prev => ({ ...prev, deliveryDate: prev.issueDate }));
-                  }} className="accent-accent" />
-                {t('tax.differentDate')}
-              </label>
-              {differentTaxDate && <div className="mt-3 sm:max-w-xs">
-                <label htmlFor="deliveryDate" className="label">{t('export.taxPointDate')}</label>
-                <input type="date" id="deliveryDate" name="deliveryDate" className="input tabular-nums"
-                  required value={formData.deliveryDate} onChange={handleChange} />
-              </div>}
+              {(vatMode !== 'hidden' || differentTaxDate) && <>
+                <label className="mt-3 flex items-center gap-2 text-xs text-text-muted cursor-pointer">
+                  <input type="checkbox" checked={differentTaxDate}
+                    onChange={e => {
+                      setDifferentTaxDate(e.target.checked);
+                      if (e.target.checked) setFormData(prev => ({ ...prev, deliveryDate: prev.issueDate }));
+                    }} className="accent-accent" />
+                  {t('tax.differentDate')}
+                </label>
+                {differentTaxDate && <div className="mt-3 sm:max-w-xs">
+                  <label htmlFor="deliveryDate" className="label">{t('export.taxPointDate')}</label>
+                  <input type="date" id="deliveryDate" name="deliveryDate" className="input tabular-nums"
+                    required value={formData.deliveryDate} onChange={handleChange} />
+                </div>}
+              </>}
             </div>
 
             {/* Items */}
@@ -375,7 +378,7 @@ export default function InvoiceCreate() {
               onAddItem={addItem}
               onRemoveItem={removeItem}
               vatRate={defaultRate}
-              showVat={payer}
+              vatMode={vatMode}
               subtotal={subtotal}
               vatAmount={vatAmount}
               total={total}
@@ -387,16 +390,18 @@ export default function InvoiceCreate() {
             {/* Totals */}
             <div className="card">
               <div className="space-y-3">
-                <div className="flex justify-between items-baseline">
-                  <span className="text-[13px] text-text-muted">{t('create.subtotal')}</span>
-                  <span className="text-sm text-text tabular-nums">{formatCurrency(subtotal)}</span>
-                </div>
-                <div className="flex items-center justify-between gap-2">
-                  <span className="text-[13px] text-text-muted">{t('create.vat')}</span>
-                  <span className="text-sm text-text tabular-nums">{formatCurrency(vatAmount)}</span>
-                </div>
-                <CollapsibleVatBreakdown items={items} defaultRate={Number(defaultRate)} formatCurrency={formatCurrency} />
-                <div className="flex justify-between items-baseline pt-3 border-t border-hairline">
+                {vatMode !== 'hidden' && <>
+                  <div className="flex justify-between items-baseline">
+                    <span className="text-[13px] text-text-muted">{t('create.subtotal')}</span>
+                    <span className="text-sm text-text tabular-nums">{formatCurrency(subtotal)}</span>
+                  </div>
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-[13px] text-text-muted">{t('create.vat')}</span>
+                    <span className="text-sm text-text tabular-nums">{formatCurrency(vatAmount)}</span>
+                  </div>
+                  <CollapsibleVatBreakdown items={items} defaultRate={Number(defaultRate)} formatCurrency={formatCurrency} />
+                </>}
+                <div className={`flex justify-between items-baseline ${vatMode !== 'hidden' ? 'pt-3 border-t border-hairline' : ''}`}>
                   <span className="text-sm font-semibold text-text">{t('create.total')}</span>
                   <span className="text-[28px] leading-tight font-bold tracking-[-0.02em] text-accent tabular-nums">
                     {formatCurrency(total)}

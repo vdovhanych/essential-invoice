@@ -25,7 +25,7 @@ import { registrationOption, suggestedMetadata, suggestedPeriod, type VatSuggest
 import ExpenseVatEditor from '../components/ExpenseVatEditor';
 import VatVersions, { updateVersion, type VatVersion, type VersionAction } from '../components/VatVersions';
 import VatDashboard from '../components/VatDashboard';
-import { pragueDate, showVatNavigation } from '../utils/invoiceVat';
+import { pragueDate, showVatFeatures } from '../utils/invoiceVat';
 import { SavedReview, type SavedDetail } from '../components/VatReview';
 import type {
   FilingDocument,
@@ -64,13 +64,23 @@ function needsReview(d: FilingDocument) {
     (d.direction === 'received' && m.deduction === 'unknown');
 }
 
-function VatNavigation({ section, choose, busy = false, showOverview }: {
+const filingTabs = [
+  ['overview', ChartColumn],
+  ['documents', Files],
+  ['profile', UserRound],
+  ['versions', History],
+] as const;
+
+function VatNavigation({ section, choose, busy = false, tabs = filingTabs }: {
   section: string;
   choose: (value: string) => void;
   busy?: boolean;
-  showOverview: boolean;
+  tabs?: ReadonlyArray<typeof filingTabs[number]>;
 }) {
   const { t } = useTranslation('vat');
+  if (tabs.length === 1) {
+    return <h1 className="text-2xl font-semibold text-text">{t('dashboard.setup')}</h1>;
+  }
   return (
     <>
       <div>
@@ -83,14 +93,7 @@ function VatNavigation({ section, choose, busy = false, showOverview }: {
         className="flex flex-wrap gap-1 rounded-2xl border border-border bg-surface p-1"
         aria-label={t('title')}
       >
-        {(
-          [
-            ['overview', ChartColumn],
-            ['documents', Files],
-            ['profile', UserRound],
-            ['versions', History],
-          ] as const
-        ).filter(([s]) => s !== 'overview' || showOverview).map(([s, Icon]) => (
+        {tabs.map(([s, Icon]) => (
           <button
             key={s}
             className={`btn flex min-h-11 flex-1 basis-[40%] items-center justify-center gap-2 px-2 sm:basis-0 focus-visible:outline-2 focus-visible:outline-accent ${
@@ -121,11 +124,12 @@ export default function VatFilings() {
   const section = params.get('section');
   const frequency = user?.vatFilingFrequency;
   const effectiveFrom = user?.vatFilingEffectiveFrom;
-  const periods = showVatNavigation(user) && frequency && effectiveFrom
+  const showVat = showVatFeatures(user);
+  const periods = showVat && frequency && effectiveFrom
     ? availableFilingPeriods({ frequency, effectiveFrom }) : [];
 
   if (!frequency || !periods.length || (section && !['overview', 'review'].includes(section))) {
-    return <FilingWorkspace showOverview={periods.length > 0} />;
+    return <FilingWorkspace showVat={showVat} showOverview={periods.length > 0} />;
   }
 
   const requested = params.get('period') ?? '';
@@ -136,7 +140,7 @@ export default function VatFilings() {
   const period = automatic ? (lastClosed ?? currentAvailable) : requested;
   return (
     <div className="max-w-6xl mx-auto space-y-5 pb-24">
-      <VatNavigation section="overview" showOverview choose={next => {
+      <VatNavigation section="overview" choose={next => {
         if (next !== 'overview') setParams({ section: next, period });
       }} />
       <VatDashboard
@@ -150,7 +154,7 @@ export default function VatFilings() {
   );
 }
 
-function FilingWorkspace({ showOverview }: { showOverview: boolean }) {
+function FilingWorkspace({ showVat, showOverview }: { showVat: boolean; showOverview: boolean }) {
   const { refreshUser } = useAuth();
   const actionPending = useRef(false);
   const loadRevision = useRef(0);
@@ -179,18 +183,17 @@ function FilingWorkspace({ showOverview }: { showOverview: boolean }) {
   const [metadata, setMetadata] = useState<FilingMetadata>(emptyMetadata);
   const [buckets, setBuckets] = useState<FilingDocument['buckets']>([]);
   const [savedDetail, setSavedDetail] = useState<SavedDetail | null>(null);
-  const requestedSection = params.get('section');
-  const section =
-    requestedSection &&
-    ['documents', 'profile', 'versions'].includes(requestedSection)
-      ? requestedSection
-      : workspace && !workspace.profile
-        ? 'profile'
-        : 'overview';
+  // Use the same choices for direct links and navigation. Former payers retain their XML history.
+  const hasOverview = showVat && (showOverview || !!workspace?.profile && workspace.profile.status !== 'nonpayer');
+  const tabs = filingTabs.filter(([key]) => {
+    if (key === 'overview') return hasOverview;
+    return showVat || key === 'profile' || (key === 'versions' && versions.length > 0);
+  });
+  const section = tabs.find(([key]) => key === params.get('section'))?.[0] ?? (hasOverview ? 'overview' : 'profile');
   const [documentSearch, setDocumentSearch] = useState('');
-  const selected = workspace?.documents.find(
+  const selected = section === 'documents' ? workspace?.documents.find(
     (d) => d.id === params.get('document') && (!params.has('direction') || d.direction === params.get('direction')),
-  );
+  ) : undefined;
   const [pendingOnly, setPendingOnly] = useState(false);
   const search = documentSearch.trim().toLocaleLowerCase();
   const visibleDocuments = section === 'documents' && !selected && workspace
@@ -432,7 +435,7 @@ function FilingWorkspace({ showOverview }: { showOverview: boolean }) {
   );
   return (
     <div className="max-w-6xl mx-auto space-y-5 pb-24">
-      <VatNavigation section={section} busy={busy} choose={choose} showOverview={showOverview || !!workspace?.profile && workspace.profile.status !== 'nonpayer'} />
+      <VatNavigation section={section} busy={busy} choose={choose} tabs={tabs} />
       {error && (
         <div
           role="alert"
@@ -1015,7 +1018,7 @@ function FilingWorkspace({ showOverview }: { showOverview: boolean }) {
           <VatVersions
             versions={versions}
             busy={busy}
-            onReview={() => choose('overview')}
+            onReview={hasOverview ? () => choose('overview') : undefined}
             onClearDetail={() => setSavedDetail(null)}
             onInspect={v => void action(async () => {
               setSavedDetail(await api.get(`${endpoint}/versions/${v.id}`));

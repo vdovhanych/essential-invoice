@@ -42,7 +42,7 @@ const markdownComponents = {
   ),
 };
 
-export default function AIAssistant() {
+export default function AIAssistant({ showVat }: { showVat: boolean }) {
   const { t } = useTranslation('common');
   const { aiStatus, checkAIStatus, askTaxAdvisor, loading, assistantOpen, openAssistant, closeAssistant } = useAI();
   const [question, setQuestion] = useState('');
@@ -116,12 +116,12 @@ export default function AIAssistant() {
                 <div className="text-center text-text-muted py-8">
                   <p className="mb-4 text-sm">{t('ai.placeholder')}</p>
                   <div className="space-y-2 text-sm text-left max-w-md mx-auto">
-                    <button
+                    {showVat && <button
                       onClick={() => setQuestion(t('ai.exampleVat'))}
                       className="block w-full text-left px-3.5 py-2.5 bg-surface-sunken hover:bg-nav-hover rounded-[10px] text-[13px] text-text-secondary transition-colors"
                     >
                       💬 {t('ai.exampleVat')}
-                    </button>
+                    </button>}
                     <button
                       onClick={() => setQuestion(t('ai.exampleInsurance'))}
                       className="block w-full text-left px-3.5 py-2.5 bg-surface-sunken hover:bg-nav-hover rounded-[10px] text-[13px] text-text-secondary transition-colors"

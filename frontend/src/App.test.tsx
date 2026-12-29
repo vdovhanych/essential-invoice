@@ -4,14 +4,18 @@ import { MemoryRouter, useLocation, useNavigationType } from 'react-router-dom';
 import { ThemeProvider } from './context/ThemeContext';
 import App from './App';
 
+const payer = {
+  vatPayer: true, vatFilingStatus: 'payer',
+  vatFilingEffectiveFrom: '2026-01-01', vatFilingFrequency: 'monthly',
+};
+let registration: Record<string, unknown> = payer;
 vi.mock('./context/AuthContext', () => ({
-  useAuth: () => ({ user: {
-    name: 'Jan Novák', vatPayer: true, onboardingCompleted: true, vatFilingStatus: 'payer',
-    vatFilingEffectiveFrom: '2026-01-01', vatFilingFrequency: 'monthly',
-  } }),
+  useAuth: () => ({ user: { name: 'Jan Novák', onboardingCompleted: true, ...registration } }),
 }));
-vi.mock('./context/AIContext', () => ({ useAI: () => ({ aiStatus: { available: false } }) }));
-vi.mock('./components/AIAssistant', () => ({ default: () => null }));
+let assistantOpen = false;
+vi.mock('./context/AIContext', () => ({
+  useAI: () => ({ aiStatus: { available: assistantOpen }, assistantOpen, checkAIStatus: vi.fn() }),
+}));
 vi.mock('./utils/api', () => ({
   api: {
     get: async (url: string) => {
@@ -23,9 +27,9 @@ vi.mock('./utils/api', () => ({
         period: url.split('=')[1], from: '2026-01-01', to: '2026-01-31', outputVat: 500, deduction: 105,
         payable: 395, excess: 0, excludedDocuments: 0, drafts: 0, hasFilingBlockers: false,
       };
-      if (url.endsWith('/workspace')) return {
+      if (url.endsWith('/workspace')) return registration.vatPayer ? {
         profile: { frequency: 'monthly', effectiveFrom: '2026-01-01', status: 'payer' }, documents: [], vatPayer: true,
-      };
+      } : { profile: null, documents: [], vatPayer: false };
       if (url.endsWith('/code-lists')) return { offices: [], branches: [], countries: [] };
       return [];
     },
@@ -38,14 +42,55 @@ function LocationProbe() {
 }
 
 afterEach(() => {
+  registration = payer;
+  assistantOpen = false;
   vi.unstubAllGlobals();
   localStorage.removeItem('theme-preference');
   document.documentElement.classList.remove('dark');
 });
 
-it.each([
+it.each([false, true])('shows the VAT assistant prompt according to the profile (payer %s)', async vatPayer => {
+  registration = { vatPayer };
+  assistantOpen = true;
+  render(<MemoryRouter initialEntries={['/settings/exports']}>
+    <ThemeProvider><App /></ThemeProvider>
+  </MemoryRouter>);
+  expect(await screen.findByRole('button', { name: /Vyplatí se mi paušální daň/ })).toBeVisible();
+  expect(!!screen.queryByRole('button', { name: /přiznání k DPH/ })).toBe(vatPayer);
+  await screen.findByRole('form', { name: 'Export pro účetní' });
+});
+
+const layouts = [
   [390, 'light'], [390, 'dark'], [1280, 'light'], [1280, 'dark'],
-] as const)('separates VAT from the accountant ZIP at %i px in %s mode', async (width, theme) => {
+] as const;
+
+it.each(layouts)('keeps registration reachable without showing VAT tools to nonpayers at %i px in %s mode', async (width, theme) => {
+  registration = { vatPayer: false };
+  vi.stubGlobal('innerWidth', width);
+  localStorage.setItem('theme-preference', theme);
+  render(<MemoryRouter initialEntries={['/settings/exports']}>
+    <ThemeProvider><App /></ThemeProvider>
+  </MemoryRouter>);
+  expect(await screen.findByRole('button', { name: 'Stáhnout ZIP' })).toBeVisible();
+  expect(document.documentElement.classList.contains('dark')).toBe(theme === 'dark');
+  if (width < 1024) fireEvent.click(screen.getByRole('button', { name: 'Více' }));
+  expect(screen.queryAllByText(/DPH|zdanitelného plnění/)).toHaveLength(0);
+  if (width < 1024) {
+    const settings = screen.getAllByRole('link', { name: 'Nastavení' });
+    fireEvent.click(settings.find(link => !link.closest('aside'))!);
+    const index = await screen.findByTestId('settings-index');
+    fireEvent.click(within(index).getByRole('link', { name: 'Firemní údaje' }));
+  } else {
+    fireEvent.click(screen.getByRole('button', { name: /Jan Novák/ }));
+    fireEvent.click(screen.getByRole('link', { name: 'Profil' }));
+    fireEvent.click(await screen.findByRole('link', { name: 'Firemní údaje' }));
+  }
+  fireEvent.click(await screen.findByRole('link', { name: 'Nastavení DPH a identifikované osoby' }));
+  expect(await screen.findByLabelText('Registrace k DPH')).toHaveValue('nonpayer');
+  expect(screen.queryByRole('button', { name: 'Doklady' })).not.toBeInTheDocument();
+});
+
+it.each(layouts)('separates VAT from the accountant ZIP at %i px in %s mode', async (width, theme) => {
   vi.stubGlobal('innerWidth', width);
   localStorage.setItem('theme-preference', theme);
   render(<MemoryRouter initialEntries={['/exports']}>

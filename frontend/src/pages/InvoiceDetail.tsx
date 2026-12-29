@@ -1,6 +1,8 @@
 import VatPlacement from '../components/VatPlacement';
 import InvoiceDownloadMenu from '../components/InvoiceDownloadMenu';
 import VatBreakdown, { LineVatLabel } from '../components/VatBreakdown';
+import { useAuth } from '../context/AuthContext';
+import { invoiceVatMode } from '../utils/invoiceVat';
 import type { LineItem } from '../hooks/useLineItems';
 import { useState, useEffect, useRef } from 'react';
 import { useParams, useNavigate, Link } from 'react-router-dom';
@@ -69,6 +71,7 @@ function overdueDays(dueDate: string): number {
 
 export default function InvoiceDetail() {
   const { t } = useTranslation('invoices');
+  const { user } = useAuth();
   const { id } = useParams<{ id: string }>();
   const navigate = useNavigate();
   const [invoice, setInvoice] = useState<Invoice | null>(null);
@@ -263,6 +266,7 @@ export default function InvoiceDetail() {
     return <div className="text-center text-text-muted">{t('detail.notFound')}</div>;
   }
 
+  const showVat = invoiceVatMode(user, invoice.items, invoice.vatRate) !== 'hidden';
   const isPayable = invoice.status === 'sent' || invoice.status === 'overdue';
   const showActionBar = isPayable || invoice.status === 'draft';
 
@@ -360,7 +364,7 @@ export default function InvoiceDetail() {
             {formatCurrency(invoice.total, invoice.currency)}
           </p>
           <div className="mt-2">{statusPill}</div>
-          <div className="mt-4"><VatBreakdown items={invoice.items} defaultRate={invoice.vatRate} formatCurrency={amount => formatCurrency(amount, invoice.currency)} /></div>
+          {showVat && <div className="mt-4"><VatBreakdown items={invoice.items} defaultRate={invoice.vatRate} formatCurrency={amount => formatCurrency(amount, invoice.currency)} /></div>}
           <div className="mt-4"><InvoiceDownloadMenu onPdf={handleDownloadPDF} onIsdoc={handleDownloadISDOC} align="start" /></div>
         </div>
       </div>
@@ -428,7 +432,7 @@ export default function InvoiceDetail() {
                 key={item.id}
                 className="grid grid-cols-[2.6fr_0.9fr_1fr_1fr] gap-x-4 py-3 border-b border-hairline-soft last:border-b-0"
               >
-                <span className="text-sm text-text">{item.description}<LineVatLabel item={item} defaultRate={invoice.vatRate} /></span>
+                <span className="text-sm text-text">{item.description}{showVat && <LineVatLabel item={item} defaultRate={invoice.vatRate} />}</span>
                 <span className="text-sm text-text-secondary text-right tabular-nums">
                   {item.quantity} {item.unit}
                 </span>
@@ -442,15 +446,17 @@ export default function InvoiceDetail() {
             ))}
             <div className="flex justify-end mt-4 pt-4 border-t border-hairline">
               <div className="min-w-[260px] space-y-2">
-                <div className="flex justify-between items-baseline">
-                  <span className="text-[13px] text-text-muted">{t('detail.subtotal')}</span>
-                  <span className="text-sm text-text tabular-nums">
-                    {formatCurrency(invoice.subtotal, invoice.currency)}
-                  </span>
-                </div>
-                <VatBreakdown items={invoice.items} defaultRate={invoice.vatRate}
-                  formatCurrency={amount => formatCurrency(amount, invoice.currency)} />
-                <div className="flex justify-between items-baseline pt-2 border-t border-hairline">
+                {showVat && <>
+                  <div className="flex justify-between items-baseline">
+                    <span className="text-[13px] text-text-muted">{t('detail.subtotal')}</span>
+                    <span className="text-sm text-text tabular-nums">
+                      {formatCurrency(invoice.subtotal, invoice.currency)}
+                    </span>
+                  </div>
+                  <VatBreakdown items={invoice.items} defaultRate={invoice.vatRate}
+                    formatCurrency={amount => formatCurrency(amount, invoice.currency)} />
+                </>}
+                <div className={`flex justify-between items-baseline ${showVat ? 'pt-2 border-t border-hairline' : ''}`}>
                   <span className="text-sm font-semibold text-text">{t('detail.total')}</span>
                   <span className="text-[26px] leading-tight font-bold tracking-[-0.02em] text-accent tabular-nums">
                     {formatCurrency(invoice.total, invoice.currency)}

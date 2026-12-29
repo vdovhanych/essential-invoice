@@ -15,13 +15,14 @@ function periods(now: Date) {
     { key: 'thisYear', from: localDate(new Date(year, 0, 1)), to: localDate(now) },
   ];
 }
-export default function AccountantExport() {
+export default function AccountantExport({ showVat }: { showVat: boolean }) {
   const { t } = useTranslation('invoices');
   const id = useId();
   const [presets] = useState(() => periods(new Date()));
   const [from, setFrom] = useState(presets[0].from);
   const [to, setTo] = useState(presets[0].to);
-  const [basis, setBasis] = useState('issue');
+  const [selectedBasis, setBasis] = useState('issue');
+  const basis = showVat ? selectedBasis : 'issue';
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const pending = useRef(false);
@@ -61,7 +62,7 @@ export default function AccountantExport() {
         <span className="badge bg-surface-sunken text-text-secondary shrink-0">ZIP</span>
       </div>
       <ul className="mt-4 flex flex-wrap gap-x-4 gap-y-2 text-xs text-text-secondary" aria-label={t('export.contents')}>
-        {['invoiceFiles', 'expenseFiles', 'dphFiles'].map(key => (
+        {['invoiceFiles', 'expenseFiles', ...(showVat ? ['dphFiles'] : [])].map(key => (
           <li key={key} className="inline-flex items-center gap-1.5">
             <Check className="h-3.5 w-3.5 text-success shrink-0" aria-hidden="true" />
             {t(`export.${key}`)}
@@ -70,7 +71,7 @@ export default function AccountantExport() {
       </ul>
       <form onSubmit={download} className="mt-5 border-t border-border pt-5" aria-label={t('export.title')}>
         <fieldset disabled={busy} className="min-w-0 space-y-4">
-          <legend className="text-sm font-semibold text-text mb-3">{t('export.period')}</legend>
+          <legend className="text-sm font-semibold text-text mb-3">{t(showVat ? 'export.period' : 'export.issuePeriod')}</legend>
           <div className="flex flex-wrap gap-2" role="group" aria-label={t('export.quickPeriods')}>
             {presets.map(preset => {
               const selected = from === preset.from && to === preset.to;
@@ -100,7 +101,7 @@ export default function AccountantExport() {
             </label>
           </div>
           {!validRange && <p id={`${id}-range-error`} role="alert" className="text-sm text-danger">{t('export.invalidRange')}</p>}
-          <div>
+          {showVat && <div>
             <label className="label" htmlFor={`${id}-basis`}>{t('export.basis')}</label>
             <select id={`${id}-basis`} className="input" aria-describedby={`${id}-period-help`} value={basis} onChange={e => {
               setBasis(e.target.value);
@@ -110,14 +111,16 @@ export default function AccountantExport() {
               <option value="tax">{t('export.taxPointDate')}</option>
             </select>
             <p id={`${id}-period-help`} className="mt-2 text-xs leading-relaxed text-text-muted">{t(basis === 'issue' ? 'export.dphIssueDateHint' : 'export.dphTaxDateHint')}</p>
-          </div>
+          </div>}
         </fieldset>
         <details className="mt-5 rounded-xl bg-surface-sunken p-3 text-xs leading-relaxed text-text-muted">
           <summary className="cursor-pointer font-medium text-text-secondary py-1">{t('export.details')}</summary>
           <div className="mt-3 space-y-2">
-            <h3 className="text-sm font-medium text-text">{t('export.dphTitle')}</h3>
-            <p>{t('export.dphDescription')}</p>
-            <p>{t('export.dphScope')}</p>
+            {showVat && <>
+              <h3 className="text-sm font-medium text-text">{t('export.dphTitle')}</h3>
+              <p>{t('export.dphDescription')}</p>
+              <p>{t('export.dphScope')}</p>
+            </>}
             <p>{t('export.scope')}</p>
           </div>
         </details>

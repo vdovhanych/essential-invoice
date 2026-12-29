@@ -5,6 +5,7 @@ import { useAuth } from '../context/AuthContext';
 import { api } from '../utils/api';
 import { formatCurrency, formatDate } from '../utils/format';
 import { roundMoney } from '../utils/money';
+import { hasPayerRegistration } from '../utils/invoiceVat';
 import { availableFilingPeriods, periodForDate, periodLabel } from '../utils/vatFilingForm';
 import { registrationOption, type VatSuggestion } from '../utils/expenseVatSuggestion';
 import type { ExpenseTaxBucket } from './ExpenseVatEditor';
@@ -104,7 +105,7 @@ export default function ExpenseDeduction(props: Props) {
     ai?.exchangeRate && ai.taxPoint && ai.currency === props.currency
       ? { rate: String(ai.exchangeRate), date: ai.taxPoint, source: 'recorded' } : null,
   );
-  const payer = user?.vatPayer || user?.vatFilingStatus === 'payer';
+  const payer = hasPayerRegistration(user);
   if (!user || (!payer && !(ai && user.vatFilingStatus === 'identified'))) return null;
   const frequency = user.vatFilingFrequency;
   const effectiveFrom = user.vatFilingEffectiveFrom;

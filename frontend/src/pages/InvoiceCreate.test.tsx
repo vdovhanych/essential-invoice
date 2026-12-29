@@ -122,13 +122,31 @@ describe('InvoiceCreate', () => {
     expect(screen.getByText(/Zkontrolujte sazby/)).toBeVisible();
   });
 
-  it('defaults a non-VAT payer to zero tax and offers VAT controls on demand', async () => {
-    authUser.vatPayer = false;
+  it.each([false, undefined])('hides VAT and saves untaxed lines for a nonpayer (vatPayer=%s)', async (vatPayer) => {
+    Object.assign(authUser, { vatPayer });
+    renderPage();
+    fireEvent.change(await screen.findByLabelText('Vyberte kontakt *'), { target: { value: 'client-1' } });
+    fireEvent.change(screen.getByLabelText('Popis *'), { target: { value: 'Konzultace' } });
+    fireEvent.change(screen.getByLabelText('Cena za jednotku *'), { target: { value: '100' } });
+    expect(screen.queryByRole('combobox', { name: 'DPH' })).not.toBeInTheDocument();
+    expect(screen.queryByText(/DPH|Základ daně|zdanitelného plnění/)).not.toBeInTheDocument();
+    fireEvent.click(screen.getAllByRole('button', { name: 'Vytvořit fakturu' })[0]);
+    expect(await screen.findByRole('heading', { name: 'Saved invoices' })).toBeInTheDocument();
+    expect(mockPost).toHaveBeenCalledExactlyOnceWith('/invoices', expect.objectContaining({
+      vatRate: 0, items: [expect.objectContaining({ unitPrice: 100, vatRate: 0 })],
+    }));
+  });
+
+  it('keeps EU service treatment available to an identified person', async () => {
+    Object.assign(authUser, { vatPayer: false, vatFilingStatus: 'identified', vatFilingEffectiveFrom: '2026-01-01' });
     renderPage();
     const showVat = await screen.findByRole('button', { name: 'Nastavit DPH u položek' });
     expect(screen.queryByRole('combobox', { name: 'DPH' })).not.toBeInTheDocument();
     fireEvent.click(showVat);
-    expect(screen.getByRole('combobox', { name: 'DPH' })).toHaveValue('0');
+    const vat = screen.getByRole('combobox', { name: 'DPH' });
+    expect(vat).toHaveValue('0');
+    fireEvent.change(vat, { target: { value: 'eu_service' } });
+    expect(vat).toHaveValue('eu_service');
   });
 
   it.each([true, false])('submits the selected tax-point date only while enabled (%s)', async (differentTaxDate) => {
@@ -246,6 +264,10 @@ describe('InvoiceCreate', () => {
     expect(await screen.findByRole('combobox', { name: 'DPH' })).toHaveValue('12');
     expect(screen.getByRole('checkbox', { name: 'Jiné datum zdanitelného plnění' })).toBeChecked();
     expect(screen.getByLabelText('Datum zdanitelného plnění')).toHaveValue('2026-08-31');
+    fireEvent.change(screen.getByRole('combobox', { name: 'DPH' }), { target: { value: '0' } });
+    expect(screen.getByRole('combobox', { name: 'DPH' })).toHaveValue('0');
+    fireEvent.change(screen.getByRole('combobox', { name: 'DPH' }), { target: { value: '12' } });
+    expect(screen.getByText('Rozpis DPH')).toBeInTheDocument();
   });
 
   it('retains custom rates and clears special-treatment metadata when returning to standard VAT', async () => {

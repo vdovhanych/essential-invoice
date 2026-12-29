@@ -7,14 +7,26 @@ interface Registration {
   vatFilingEffectiveFrom?: string | null;
 }
 
-// A scheduled registration also needs access to prepare the first return.
-export function showVatNavigation(user: Registration | null | undefined) {
-  return !!user?.vatPayer || user?.vatFilingStatus === 'payer' || user?.vatFilingStatus === 'identified';
+// Includes scheduled registrations so the first return can be prepared in advance.
+export function hasPayerRegistration(user: Registration | null | undefined) {
+  return !!user?.vatPayer || user?.vatFilingStatus === 'payer';
+}
+
+export function showVatFeatures(user: Registration | null | undefined) {
+  return hasPayerRegistration(user) || user?.vatFilingStatus === 'identified';
 }
 
 export function payerAtTaxPoint(user: Registration | null, taxPoint: string) {
-  if (!user?.vatFilingStatus || !user.vatFilingEffectiveFrom) return user?.vatPayer !== false;
+  if (!user?.vatFilingStatus || !user.vatFilingEffectiveFrom) return !!user?.vatPayer;
   return user.vatFilingStatus === 'payer' && taxPoint >= user.vatFilingEffectiveFrom;
+}
+
+// Keep recorded tax and special treatments visible even after a registration change.
+export function invoiceVatMode(user: Registration | null, items: LineItem[], defaultRate: number, payer = user?.vatPayer) {
+  if (payer || items.some(item =>
+    (item.vatTreatment && item.vatTreatment !== 'standard') || Number(item.vatRate ?? defaultRate) > 0
+  )) return 'visible';
+  return showVatFeatures(user) ? 'optional' : 'hidden';
 }
 
 export function pragueDate(daysAhead = 0) {

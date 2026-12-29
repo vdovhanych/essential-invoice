@@ -1,4 +1,6 @@
 import VatBreakdown, { LineVatLabel } from '../components/VatBreakdown';
+import { useAuth } from '../context/AuthContext';
+import { invoiceVatMode } from '../utils/invoiceVat';
 import type { LineItem } from '../hooks/useLineItems';
 import { calculateInvoiceTax } from '../utils/money';
 import { useState, useEffect } from 'react';
@@ -54,6 +56,7 @@ interface GeneratedInvoice {
 
 export default function RecurringInvoiceDetail() {
   const { t } = useTranslation('invoices');
+  const { user } = useAuth();
   const { id } = useParams<{ id: string }>();
   const navigate = useNavigate();
   const [template, setTemplate] = useState<RecurringTemplate | null>(null);
@@ -122,6 +125,7 @@ export default function RecurringInvoiceDetail() {
     return <div className="text-center text-text-muted">{t('recurring.detail.notFound')}</div>;
   }
 
+  const showVat = invoiceVatMode(user, template.items, template.vatRate) !== 'hidden';
   const columnHeader = 'text-[11px] uppercase font-semibold tracking-[.04em] text-text-faint';
 
   const { subtotal, total } = calculateInvoiceTax(template.items, template.vatRate);
@@ -204,7 +208,7 @@ export default function RecurringInvoiceDetail() {
                 key={item.id}
                 className="grid grid-cols-[2.6fr_0.9fr_1fr_1fr] gap-x-4 py-3 border-b border-hairline-soft last:border-b-0"
               >
-                <span className="text-sm text-text">{item.description}<LineVatLabel item={item} defaultRate={template.vatRate} /></span>
+                <span className="text-sm text-text">{item.description}{showVat && <LineVatLabel item={item} defaultRate={template.vatRate} />}</span>
                 <span className="text-sm text-text-secondary text-right tabular-nums">{item.quantity} {item.unit}</span>
                 <span className="text-sm text-text-secondary text-right tabular-nums">{formatCurrency(item.unitPrice, template.currency)}</span>
                 <span className="text-sm font-medium text-text text-right tabular-nums">{formatCurrency(item.quantity * item.unitPrice, template.currency)}</span>
@@ -212,13 +216,15 @@ export default function RecurringInvoiceDetail() {
             ))}
             <div className="flex justify-end mt-4 pt-4 border-t border-hairline">
               <div className="min-w-[260px] space-y-2">
-                <div className="flex justify-between items-baseline">
-                  <span className="text-[13px] text-text-muted">{t('recurring.detail.subtotal')}</span>
-                  <span className="text-sm text-text tabular-nums">{formatCurrency(subtotal, template.currency)}</span>
-                </div>
-                <VatBreakdown items={template.items} defaultRate={template.vatRate}
-                  formatCurrency={amount => formatCurrency(amount, template.currency)} />
-                <div className="flex justify-between items-baseline pt-2 border-t border-hairline">
+                {showVat && <>
+                  <div className="flex justify-between items-baseline">
+                    <span className="text-[13px] text-text-muted">{t('recurring.detail.subtotal')}</span>
+                    <span className="text-sm text-text tabular-nums">{formatCurrency(subtotal, template.currency)}</span>
+                  </div>
+                  <VatBreakdown items={template.items} defaultRate={template.vatRate}
+                    formatCurrency={amount => formatCurrency(amount, template.currency)} />
+                </>}
+                <div className={`flex justify-between items-baseline ${showVat ? 'pt-2 border-t border-hairline' : ''}`}>
                   <span className="text-sm font-semibold text-text">{t('recurring.detail.total')}</span>
                   <span className="text-[26px] leading-tight font-bold tracking-[-0.02em] text-accent tabular-nums">
                     {formatCurrency(total, template.currency)}

@@ -5,9 +5,11 @@ import VatFilings from './VatFilings';
 import { api } from '../utils/api';
 import i18n from '../i18n/i18n';
 const extractExpense = vi.hoisted(() => vi.fn());
+let registration: Record<string, unknown>;
+const refreshUser = vi.fn();
 vi.mock('../context/AIContext', () => ({ useAI: () => ({ aiStatus: { available: true }, extractExpense }) }));
 vi.mock('../context/AuthContext', () => ({
-  useAuth: () => ({ refreshUser: async () => {} }),
+  useAuth: () => ({ user: registration, refreshUser }),
 }));
 vi.mock('../utils/api', () => ({
   api: { get: vi.fn(), post: vi.fn(), put: vi.fn(), delete: vi.fn(), download: vi.fn() },
@@ -28,14 +30,56 @@ function periodData(period: string) {
 }
 beforeEach(async () => {
   vi.resetAllMocks();
+  registration = { vatPayer: true };
   await i18n.changeLanguage('en');
   vi.mocked(api.get).mockImplementation(async (endpoint) =>
     endpoint.endsWith('/workspace')
-      ? { profile: null, vatPayer: false, documents: [] }
+      ? { profile: null, vatPayer: registration.vatPayer, documents: [] }
       : endpoint.endsWith('/code-lists')
         ? { offices: [], branches: [], countries: [] }
         : [],
   );
+});
+
+it.each([
+  ['', null],
+  ['?section=overview&period=2026-08', 'nonpayer'],
+  ['?section=documents&document=e1', null],
+  ['?section=versions', 'nonpayer'],
+] as const)('limits a nonpayer without filing history to setup at /vat-filings%s', async (query, status) => {
+  registration = { vatPayer: false, vatFilingStatus: status };
+  vi.mocked(api.get).mockResolvedValueOnce({
+    vatPayer: false,
+    profile: status && { status, frequency: 'monthly', effectiveFrom: '' },
+    documents: [{ id: 'e1', number: 'E1', direction: 'received' }],
+  });
+  render(<MemoryRouter initialEntries={['/vat-filings' + query]}><VatFilings /></MemoryRouter>);
+  expect(await screen.findByLabelText('VAT status')).toHaveValue('nonpayer');
+  expect(screen.queryByRole('navigation', { name: 'VAT filings' })).not.toBeInTheDocument();
+  expect(screen.queryByLabelText('Transaction classification')).not.toBeInTheDocument();
+  expect(api.get).not.toHaveBeenCalledWith(expect.stringContaining('/period?'));
+});
+
+it.each(['payer', 'identified'])('unlocks the workspace after saving registration as %s', async status => {
+  const effectiveFrom = '2027-01-15';
+  registration = { vatPayer: false };
+  const { rerender } = render(<VatFilings />, {
+    wrapper: ({ children }) => <MemoryRouter initialEntries={['/vat-filings?section=profile']}>{children}</MemoryRouter>,
+  });
+  fireEvent.change(await screen.findByLabelText('VAT status'), { target: { value: status } });
+  fireEvent.change(screen.getByLabelText('VAT status effective from'), { target: { value: effectiveFrom } });
+  expect(screen.queryByRole('button', { name: 'Documents' })).not.toBeInTheDocument();
+  vi.mocked(api.get).mockResolvedValueOnce({
+    vatPayer: status === 'payer', profile: { status, frequency: 'monthly', effectiveFrom }, documents: [],
+  });
+  fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+  await waitFor(() => expect(refreshUser).toHaveBeenCalledOnce());
+  expect(api.put).toHaveBeenCalledWith('/vat-filings/profile', expect.objectContaining({ status, effectiveFrom }));
+  registration = { vatPayer: false, vatFilingStatus: status, vatFilingEffectiveFrom: effectiveFrom, vatFilingFrequency: 'monthly' };
+  rerender(<VatFilings />);
+  expect(screen.getByRole('button', { name: 'Overview' })).toBeVisible();
+  fireEvent.click(screen.getByRole('button', { name: 'Documents' }));
+  expect(screen.getByRole('searchbox')).toBeVisible();
 });
 
 async function selectPeriod(label: string, year: string) {
@@ -155,10 +199,11 @@ it('creates an original from the selected period hash and keeps the downloaded v
   expect(screen.queryByText('Submitted')).not.toBeInTheDocument();
 });
 
-it('offers a saved version download without recalculating current documents', async () => {
+it('keeps saved XML available to a former payer without reopening document review', async () => {
+  registration = { vatPayer: false, vatFilingStatus: 'nonpayer' };
   vi.mocked(api.get).mockImplementation(async (endpoint) =>
     endpoint.endsWith('/workspace')
-      ? { profile: null, vatPayer: false, documents: [] }
+      ? { profile: { status: 'nonpayer', frequency: 'monthly', effectiveFrom: '' }, vatPayer: false, documents: [] }
       : endpoint.endsWith('/code-lists')
         ? { offices: [], branches: [], countries: [] }
         : [
@@ -173,10 +218,13 @@ it('offers a saved version download without recalculating current documents', as
           ],
   );
   render(
-    <MemoryRouter initialEntries={['/vat-filings?section=versions']}>
+    <MemoryRouter initialEntries={['/vat-filings?section=profile']}>
       <VatFilings />
     </MemoryRouter>,
   );
+  fireEvent.click(await screen.findByRole('button', { name: 'Saved versions' }));
+  expect(screen.queryByRole('button', { name: 'Documents' })).not.toBeInTheDocument();
+  expect(screen.queryByRole('button', { name: 'Overview' })).not.toBeInTheDocument();
   fireEvent.click(await screen.findByRole('button', { name: 'Download XML' }));
   await waitFor(() =>
     expect(api.download).toHaveBeenCalledWith(
@@ -213,7 +261,7 @@ function openHistory(versions: object[] = [draft]) {
   HTMLDialogElement.prototype.close = function () { this.removeAttribute('open'); };
   vi.mocked(api.get).mockImplementation(async path => {
     if (path.endsWith('/versions')) return versions;
-    if (path.endsWith('/workspace')) return { profile: null, documents: [], vatPayer: false };
+    if (path.endsWith('/workspace')) return { profile: null, documents: [], vatPayer: true };
     return { offices: [], branches: [], countries: [] };
   });
   render(<MemoryRouter initialEntries={['/vat-filings?section=versions']}><VatFilings /></MemoryRouter>);
@@ -377,7 +425,7 @@ it('filters stale and unresolved reviews even after their tax metadata has been 
   const item = { direction: 'received', clientName: 'Shop', fingerprint: 'v2' };
   const reviewed = { classification: 'domestic', deduction: 'none', reviewedFingerprint: 'v2' };
   vi.mocked(api.get).mockResolvedValueOnce({
-    profile: null, vatPayer: false, documents: [
+    profile: null, vatPayer: true, documents: [
       { ...item, id: '1', number: 'Done', metadata: reviewed },
       { ...item, id: '2', number: 'Stale', metadata: { ...reviewed, reviewedFingerprint: 'v1' } },
       { ...item, id: '3', number: 'Pending', metadata: { ...reviewed, deduction: 'unknown' } },

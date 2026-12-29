@@ -1,5 +1,5 @@
 import { useAuth } from '../context/AuthContext';
-import { showVatNavigation } from '../utils/invoiceVat';
+import { showVatFeatures } from '../utils/invoiceVat';
 import { useState, useEffect, useMemo, useRef, useCallback } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { useTranslation } from 'react-i18next';
@@ -38,7 +38,7 @@ interface CommandPaletteProps {
 export default function CommandPalette({ open, onClose }: CommandPaletteProps) {
   const { t } = useTranslation('common');
   const { user } = useAuth();
-  const showVat = showVatNavigation(user);
+  const showVat = showVatFeatures(user);
   const navigate = useNavigate();
   const [query, setQuery] = useState('');
   const [selectedIndex, setSelectedIndex] = useState(0);
