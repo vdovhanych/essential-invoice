@@ -329,11 +329,14 @@ it('accepts only a following-year approval matching the payer registration', asy
 });
 
 it('returns owner-scoped profile suggestions without treating them as confirmed metadata', async () => {
-  mocks.load.mockResolvedValue({ ...snapshot, profile: null });
+  mocks.load.mockResolvedValue({ ...snapshot, profile: null, documents: [
+    doc({ id, direction: 'received' }), doc({ id, direction: 'issued' }),
+  ] });
   mocks.dbQuery.mockImplementation(async (sql: string, values: unknown[]) => ({
     rows: sql.startsWith('SELECT name')
       ? [
           {
+            attachments: [id],
             name: 'Jana Nováková',
             email: 'jana@example.com',
             company_dic: 'CZ9001010007',
@@ -346,6 +349,8 @@ it('returns owner-scoped profile suggestions without treating them as confirmed 
   const response = await request(app).get('/vat-filings/workspace');
   expect(response.status).toBe(200);
   expect(response.body.profile).toBeNull();
+  expect(response.body.documents[0].hasFile).toBe(true);
+  expect(response.body.documents[1]).not.toHaveProperty('hasFile');
   expect(response.body.profileDefaults).toMatchObject({
     firstName: 'Jana',
     lastName: 'Nováková',
@@ -360,6 +365,17 @@ it('returns owner-scoped profile suggestions without treating them as confirmed 
     false,
   );
 });
+it('calculates a confirmed full deduction from the source VAT and drops the transient request flag', async () => {
+  const purchase = doc({ id, direction: 'received' });
+  mocks.load.mockResolvedValue({ ...snapshot, documents: [purchase] });
+  const result = await request(app).put('/vat-filings/documents/received/' + id).send({
+    ...purchase.metadata, fingerprint: purchase.fingerprint, deduction: 'full', claimPeriod: '2026-08',
+    calculateDeduction: true, deductibleTax: 9999,
+  }).expect(200);
+  expect(result.body.deductibleTax).toBe(purchase.tax);
+  expect(result.body).not.toHaveProperty('calculateDeduction');
+});
+
 it('atomically saves an expense breakdown and its reviewed metadata against the updated source', async () => {
   const { doc } = await import('../test/fixtures/vatFiling');
   const before = doc({ id, direction: 'received' });
@@ -650,12 +666,12 @@ describe('period overview and reporting details', () => {
 });
 
 it('only suggests inline deductions for unreviewed domestic candidates and protects concurrent decisions', async () => {
-  const purchase = doc({ id, direction: 'received', lines: [], metadata: null, status: 'unpaid' });
+  const purchase = doc({ id, direction: 'received', lines: [], metadata: null, status: 'unpaid', receivedDate: '2026-08-03' });
   const data = { ...snapshot, documents: [purchase, { ...purchase, id: 'eur', currency: 'EUR' },
     { ...purchase, id: 'stale', metadata: { ...doc().metadata!, reviewedFingerprint: 'stale' } }] };
   mocks.load.mockResolvedValue(data);
   const { body } = await request(app).get('/vat-filings/period?period=2026-08').expect(200);
-  expect(body.documents[0].purchase).toMatchObject({ taxPoint: '2026-08-01', tax: 2100, fingerprint: 'source' });
+  expect(body.documents[0].purchase).toMatchObject({ taxPoint: '2026-08-01', receivedDate: '2026-08-03', tax: 2100, fingerprint: 'source' });
   expect(body.documents[1].purchase).toBeUndefined();
   expect(body.documents[2].purchase).toBeUndefined();
   const values = { ...doc().metadata, deduction: 'full', deductibleTax: 2100, claimPeriod: '2026-08',

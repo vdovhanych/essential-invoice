@@ -311,7 +311,8 @@ describe('AI Provider Service', () => {
 
       const result = await extractExpenseFromDocument(testUserId, 'aW1hZ2VkYXRh', 'image/png');
 
-      expect(result).toEqual(extractedJson);
+      expect(result).toMatchObject({ ...extractedJson, taxPoint: null, receivedDate: null,
+        supplierVatId: null, classification: null, assetKind: null, vatBreakdown: null, checkAmounts: false });
       const body = JSON.parse((global.fetch as any).mock.calls[0][1].body);
       const parts = body.messages[1].content;
       expect(parts[1].type).toBe('image_url');

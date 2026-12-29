@@ -2,6 +2,7 @@ interface MatchableClient {
   id: string;
   companyName: string;
   ico?: string | null;
+  dic?: string | null;
 }
 
 /**
@@ -21,13 +22,14 @@ export function normalizeCompanyName(name: string): string {
 
 /**
  * Find the client (supplier) matching extracted document data.
- * IČO match wins (unique company identifier); falls back to normalized
+ * Match IČO, then VAT ID, before trying the normalized
  * company name (exact, then substring containment either way).
  */
 export function findSupplierClient<T extends MatchableClient>(
   clients: T[],
   supplierName: string | null,
-  supplierIco: string | null
+  supplierIco: string | null,
+  supplierVatId?: string | null,
 ): T | undefined {
   if (supplierIco) {
     const ico = supplierIco.replace(/\D/g, '');
@@ -35,6 +37,12 @@ export function findSupplierClient<T extends MatchableClient>(
       const byIco = clients.find(c => c.ico && c.ico.replace(/\D/g, '') === ico);
       if (byIco) return byIco;
     }
+  }
+
+  if (supplierVatId) {
+    const vatId = supplierVatId.replace(/\s/g, '').toUpperCase();
+    const byVatId = clients.find(c => c.dic?.replace(/\s/g, '').toUpperCase() === vatId);
+    if (vatId && byVatId) return byVatId;
   }
 
   if (supplierName) {

@@ -23,8 +23,8 @@ beforeEach(() => {
 afterEach(cleanup);
 
 function ReviewLocation() {
-  const { search } = useLocation();
-  return <div>{search}</div>;
+  const { search, state } = useLocation();
+  return <><div>{search}</div><div data-testid="handoff">{JSON.stringify(state)}</div></>;
 }
 
 async function setup(overrides = {}, isEdit = true) {
@@ -203,4 +203,92 @@ it('opens the newly created record for a special case without submitting a parti
   change('fields.deduction', 'advanced');
   expect(await submit(view, false)).not.toHaveProperty('vatReview');
   expect(await screen.findByText('?section=documents&document=created')).toBeVisible();
+});
+
+async function extractInvoice(overrides = {}) {
+  const view = await setup({}, false);
+  mocks.extract.mockResolvedValue({
+    issueDate: '2026-08-01', taxPoint: '2026-07-31', receivedDate: '2026-08-03',
+    supplierInvoiceNumber: '00042', supplierVatId: 'CZ00000027', supplierCountry: 'CZ',
+    classification: 'domestic', documentKind: 'ordinary', currency: 'CZK', amount: 150,
+    vatBreakdown: mixedBuckets, ...overrides,
+  });
+  const file = new File(['test'], 'invoice.pdf', { type: 'application/pdf' });
+  fireEvent.change(view.container.querySelector('input[type=file]')!, { target: { files: [file] } });
+  fireEvent.click(await screen.findByRole('button', { name: 'create.attachment.aiExtract' }));
+  await screen.findByText('ai.title');
+  return view;
+}
+
+it('prefills a mixed-rate VAT proposal, requires a decision and revokes confirmation on edit', async () => {
+  const view = await extractInvoice();
+  expect(screen.getByLabelText('fields.deduction')).toHaveValue('pending');
+  expect(screen.getByLabelText('fields.taxPoint')).toHaveValue('2026-07-31');
+  expect(screen.getByLabelText('fields.receivedDate')).toHaveValue('2026-08-03');
+  expect(screen.getByLabelText('expense.supplierVatId')).toHaveValue('CZ00000027');
+  expect(screen.getByLabelText('fields.claimPeriod')).toHaveValue('2026-08');
+  const confirm = screen.getByRole('checkbox', { name: 'ai.confirm' });
+  expect(confirm).toBeDisabled();
+  fireEvent.submit(view.container.querySelector('form')!);
+  expect(mocks.post).not.toHaveBeenCalled();
+  change('fields.deduction', 'full');
+  fireEvent.click(confirm);
+  change('fields.receivedDate', '2026-09-01');
+  expect(confirm).not.toBeChecked();
+  fireEvent.submit(view.container.querySelector('form')!);
+  expect(mocks.post).not.toHaveBeenCalled();
+  fireEvent.click(confirm);
+  expect(await submit(view, false)).toMatchObject({
+    issueDate: '2026-08-01', receivedDate: '2026-09-01', deliveryDate: '2026-07-31',
+    vatBreakdown: mixedBuckets, amount: 150, supplierInvoiceNumber: '00042',
+    vatReview: { vatId: 'CZ00000027', classification: 'domestic', receivedDate: '2026-09-01',
+      claimPeriod: '2026-09', deduction: 'full' },
+  });
+});
+
+it('does not silently equate a missing AI receipt date or DUZP with issue date', async () => {
+  const view = await extractInvoice({ taxPoint: null, receivedDate: null });
+  expect(screen.getByLabelText('fields.taxPoint')).toHaveValue('');
+  expect(screen.getByLabelText('fields.receivedDate')).toHaveValue('');
+  change('fields.deduction', 'later');
+  const saved = await submit(view, false);
+  expect(saved).toMatchObject({ receivedDate: null, issueDate: '2026-08-01' });
+  expect(saved).not.toHaveProperty('vatReview');
+  expect(saved).not.toHaveProperty('deliveryDate');
+});
+
+it('accepts a user-confirmed same-day receipt while keeping the tax point separate', async () => {
+  const view = await extractInvoice({ receivedDate: null });
+  fireEvent.click(screen.getByRole('button', { name: 'ai.sameAsIssue' }));
+  change('fields.deduction', 'full');
+  fireEvent.click(screen.getByRole('checkbox', { name: 'ai.confirm' }));
+  expect(await submit(view, false)).toMatchObject({
+    issueDate: '2026-08-01', deliveryDate: '2026-07-31', receivedDate: '2026-08-01',
+    vatReview: { receivedDate: '2026-08-01' },
+  });
+});
+
+it('suggests a registration claim and preserves the explicit commissioning date for a car', async () => {
+  const view = await extractInvoice({ taxPoint: '2026-01-05', issueDate: '2026-01-06', receivedDate: '2026-01-07',
+    assetKind: 'car', assetUseDate: '2026-01-09' });
+  change('fields.deduction', 'full');
+  expect(screen.getByLabelText('fields.registrationClaim')).toHaveValue('property');
+  expect(screen.getByLabelText('fields.assetKind')).toHaveValue('car');
+  expect(screen.getByLabelText('fields.assetUseDate')).toHaveValue('2026-01-09');
+  fireEvent.click(screen.getByRole('checkbox', { name: 'ai.confirmRegistration' }));
+  expect((await submit(view, false)).vatReview).toMatchObject({
+    assetKind: 'car', assetUseDate: '2026-01-09', registrationClaim: 'property',
+    registrationDate: '2026-01-15', claimPeriod: '2026-01', deduction: 'full',
+  });
+});
+
+it('hands off a special regime without saving a review or sending the attachment in route state', async () => {
+  mocks.post.mockResolvedValueOnce({ id: 'eu1' });
+  const view = await extractInvoice({ supplierCountry: 'DE', supplierVatId: 'DE123456789', classification: 'eu_service' });
+  expect(screen.getByLabelText('fields.deduction')).toHaveValue('advanced');
+  expect(await submit(view, false)).not.toHaveProperty('vatReview');
+  const state = JSON.parse((await screen.findByTestId('handoff')).textContent!);
+  expect(state).toMatchObject({ expenseId: 'eu1', suggestion: { supplierVatId: 'DE123456789', classification: 'eu_service' } });
+  expect(state.suggestion).not.toHaveProperty('fileData');
+  expect(state.suggestion).not.toHaveProperty('deduction');
 });

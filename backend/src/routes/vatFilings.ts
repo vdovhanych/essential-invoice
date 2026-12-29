@@ -71,11 +71,16 @@ vatFilingRouter.get('/workspace', async (req: AuthRequest, res) => {
       await transaction(req.userId!, async (db) => {
         const snapshot = await loadFilingSnapshot(db, req.userId!);
         const { rows } = await db.query(
-          'SELECT name, email, company_dic, company_address, vat_payer FROM users WHERE id = $1',
+          `SELECT name, email, company_dic, company_address, vat_payer,
+                  ARRAY(SELECT id FROM expenses WHERE user_id = $1 AND file_name IS NOT NULL AND file_data IS NOT NULL) AS attachments
+             FROM users WHERE id = $1`,
           [req.userId],
         );
+        const attachments = new Set(rows[0]?.attachments);
         return {
           ...snapshot,
+          documents: snapshot.documents.map(d => d.direction === 'received' && attachments.has(d.id)
+            ? { ...d, hasFile: true } : d),
           profileDefaults: filingProfileDefaults(rows[0] || {}),
           profileSourceAddress: rows[0]?.company_address || '',
         };
@@ -277,7 +282,8 @@ vatFilingRouter.put(
             'exchangeRateSource',
           ].map((k) => [k, m[k]]),
         );
-        if (m.deduction === 'partial' || m.registrationClaim || m.assetKind) {
+        if (m.deduction === 'partial' || m.registrationClaim || m.assetKind ||
+            (direction === 'received' && m.deduction === 'full' && m.calculateDeduction === true)) {
           const rate = d.currency === 'EUR' ? m.exchangeRate : 1;
           clean.deductibleTax = filingAmounts(d.buckets, m, rate).deductibleTax;
         }
@@ -565,7 +571,9 @@ vatFilingRouter.get('/period', async (req: AuthRequest, res) => {
               !d.buckets.every(b => [12, 21].includes(b.rate))) return ref;
           return { ...ref, purchase: {
             supplier: d.clientName, sourceNumber: d.sourceNumber, vatId: d.clientVatId,
-            taxPoint: d.deliveryDate, tax: d.tax, total: d.total, fingerprint: d.fingerprint,
+            taxPoint: d.deliveryDate, receivedDate: d.receivedDate,
+            ...(!d.receivedDate && { suggestedReceipt: d.issueDate }),
+            tax: d.tax, total: d.total, fingerprint: d.fingerprint,
           } };
         }),
       };

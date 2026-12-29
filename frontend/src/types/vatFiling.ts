@@ -60,7 +60,9 @@ export interface FilingDocument {
   direction: 'issued' | 'received';
   number: string;
   sourceNumber: string;
+  hasFile?: boolean;
   issueDate: string;
+  receivedDate?: string;
   deliveryDate: string;
   dueDate: string;
   paidAt: string;

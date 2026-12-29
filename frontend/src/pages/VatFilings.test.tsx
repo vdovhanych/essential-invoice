@@ -4,6 +4,8 @@ import { MemoryRouter } from 'react-router-dom';
 import VatFilings from './VatFilings';
 import { api } from '../utils/api';
 import i18n from '../i18n/i18n';
+const extractExpense = vi.hoisted(() => vi.fn());
+vi.mock('../context/AIContext', () => ({ useAI: () => ({ aiStatus: { available: true }, extractExpense }) }));
 vi.mock('../context/AuthContext', () => ({
   useAuth: () => ({ refreshUser: async () => {} }),
 }));
@@ -351,6 +353,7 @@ it('saves tax dates entered by native date-picker input events', async () => {
     </MemoryRouter>,
   );
   const received = await screen.findByLabelText('Document receipt date');
+  expect(received).toHaveValue('2026-08-01');
   fireEvent.input(received, { target: { value: '2026-08-02' } });
   fireEvent.input(screen.getByLabelText('Tax point / duty to declare date'), {
     target: { value: '2026-08-01' },
@@ -739,7 +742,7 @@ it('requires confirmation for an inline expense decision and refreshes the same 
     forms: periodData('2026-08').forms.map(f => ({ ...f, blocked: true })),
     issues: [{ code: 'review_document', severity: 'blocker', documentId: 'n1', direction: 'received' }],
     documents: [{ id: 'n1', direction: 'received', number: 'N1', purchase: {
-      supplier: 'Supplier', sourceNumber: '123', vatId: 'CZ00000027', taxPoint: '2026-08-03',
+      supplier: 'Supplier', sourceNumber: '123', vatId: 'CZ00000027', taxPoint: '2026-08-03', receivedDate: '2026-08-05',
       tax: 210, total: 1210, fingerprint: 'source',
     } }],
   });
@@ -749,6 +752,7 @@ it('requires confirmation for an inline expense decision and refreshes the same 
   fireEvent.click(full);
   expect(api.put).not.toHaveBeenCalled();
   const date = screen.getByLabelText('Document receipt date');
+  expect(date).toHaveValue('2026-08-05');
   fireEvent.change(date, { target: { value: '2026-09-10' } });
   expect(full).toBeDisabled();
   fireEvent.change(date, { target: { value: '2026-08-04' } });
@@ -761,4 +765,74 @@ it('requires confirmation for an inline expense decision and refreshes the same 
     fingerprint: 'source', snapshotHash: 'checked', classification: 'domestic', vatId: 'CZ00000027',
   }));
   expect(api.get).toHaveBeenLastCalledWith('/vat-filings/period?period=2026-08');
+});
+
+function openReceivedDocument(overrides = {}, state?: object) {
+  vi.mocked(api.get).mockImplementation(async path => {
+    if (path === '/expenses/e1') return { fileData: 'eA==', fileMimeType: 'application/pdf', fileName: 'invoice.pdf' };
+    if (path.endsWith('/workspace')) return {
+      vatPayer: true, profile: { status: 'payer', frequency: 'monthly', effectiveFrom: '2026-01-01' },
+      documents: [{
+        id: 'e1', direction: 'received', number: 'E1', clientName: 'Supplier', clientVatId: '',
+        currency: 'CZK', base: 100, tax: 21, total: 121, buckets: [{ rate: 21, base: 100, tax: 21 }],
+        fingerprint: 'current', issueDate: '2026-08-01', receivedDate: '2026-08-05', metadata: null, ...overrides,
+      }],
+    };
+    if (path.endsWith('/code-lists')) return { offices: [], branches: [], countries: [{ kod2: 'CZ', naz_zeme_c25: 'CZ' }] };
+    return [];
+  });
+  render(<MemoryRouter initialEntries={[{ pathname: '/vat-filings', search: '?section=documents&document=e1', state }]}>
+    <VatFilings />
+  </MemoryRouter>);
+}
+
+const extracted = { supplierVatId: 'CZ00000027', supplierCountry: 'CZ', taxPoint: '2026-07-31',
+  receivedDate: '2026-08-03', classification: 'domestic', documentKind: 'ordinary', amount: 100, total: 121 };
+
+it('prefills from an existing attachment on request and keeps the receipt date from the expense', async () => {
+  openReceivedDocument({ hasFile: true });
+  const date = await screen.findByLabelText('Document receipt date');
+  expect(date).toHaveValue('2026-08-05');
+  expect(extractExpense).not.toHaveBeenCalled();
+  extractExpense.mockResolvedValue(extracted);
+  fireEvent.click(screen.getByRole('button', { name: 'Autofill from attachment with AI' }));
+  await screen.findByText('AI VAT suggestion');
+  expect(extractExpense).toHaveBeenCalledWith('eA==', 'application/pdf', 'invoice.pdf');
+  expect(screen.getByLabelText('Tax point / duty to declare date')).toHaveValue('2026-07-31');
+  expect(screen.getByLabelText('Deduction decision')).toHaveValue('unknown');
+  expect(screen.getByRole('button', { name: 'Save reviewed tax data' })).toBeDisabled();
+  fireEvent.change(screen.getByLabelText('Deduction decision'), { target: { value: 'full' } });
+  expect(screen.getByLabelText('Claim period')).toHaveValue('2026-08');
+  expect(api.put).not.toHaveBeenCalled();
+  fireEvent.click(screen.getByRole('checkbox', { name: /I have checked the details/ }));
+  fireEvent.click(screen.getByRole('button', { name: 'Save reviewed tax data' }));
+  await waitFor(() => expect(api.put).toHaveBeenCalledWith('/vat-filings/documents/received/e1', expect.objectContaining({
+    taxPoint: '2026-07-31', receivedDate: '2026-08-05', vatId: 'CZ00000027', classification: 'domestic',
+    deduction: 'full', claimPeriod: '2026-08', calculateDeduction: true, fingerprint: 'current',
+  })));
+  await waitFor(() => expect(screen.queryByText('AI VAT suggestion')).not.toBeInTheDocument());
+});
+
+it('preserves a reviewed date on handoff and restores the previous decision when discarded', async () => {
+  openReceivedDocument({ metadata: { receivedDate: '2026-09-11', deduction: 'none' } },
+    { expenseId: 'e1', suggestion: extracted });
+  await screen.findByText('AI VAT suggestion');
+  expect(screen.getByLabelText('Document receipt date')).toHaveValue('2026-09-11');
+  fireEvent.click(screen.getByRole('button', { name: /Use the date from Expenses/ }));
+  expect(screen.getByLabelText('Document receipt date')).toHaveValue('2026-08-05');
+  expect(screen.getByLabelText('Deduction decision')).toHaveValue('unknown');
+  fireEvent.click(screen.getByRole('button', { name: 'Discard suggestion' }));
+  expect(screen.getByLabelText('Deduction decision')).toHaveValue('none');
+  expect(api.put).not.toHaveBeenCalled();
+  expect(extractExpense).not.toHaveBeenCalled();
+});
+
+it('rejects attachments whose totals disagree with the saved expense', async () => {
+  openReceivedDocument({ hasFile: true });
+  extractExpense.mockResolvedValue({ ...extracted, total: 120 });
+  fireEvent.click(await screen.findByRole('button', { name: 'Autofill from attachment with AI' }));
+  expect(await screen.findByText(/The attachment does not match/)).toBeVisible();
+  expect(screen.getByLabelText('Document receipt date')).toHaveValue('2026-08-05');
+  expect(screen.queryByText('AI VAT suggestion')).not.toBeInTheDocument();
+  expect(api.put).not.toHaveBeenCalled();
 });

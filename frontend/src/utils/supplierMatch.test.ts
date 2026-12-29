@@ -21,7 +21,7 @@ describe('findSupplierClient', () => {
   const clients = [
     { id: '1', companyName: 'Alza.cz a.s.', ico: '27082440' },
     { id: '2', companyName: 'Železářství Novák s.r.o.', ico: '12345678' },
-    { id: '3', companyName: 'ACME', ico: null },
+    { id: '3', companyName: 'ACME', ico: null, dic: 'de 123456789' },
   ];
 
   it('matches by IČO first, even when names differ', () => {
@@ -32,6 +32,10 @@ describe('findSupplierClient', () => {
   it('ignores non-digit characters in IČO', () => {
     const match = findSupplierClient(clients, null, '123 45 678');
     expect(match?.id).toBe('2');
+  });
+
+  it('uses VAT ID for a supplier without a Czech company number before a partial name match', () => {
+    expect(findSupplierClient(clients, 'Alza', null, 'DE123456789')?.id).toBe('3');
   });
 
   it('matches by normalized exact name', () => {

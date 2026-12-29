@@ -61,6 +61,7 @@ export interface FilingDocument {
   number: string;
   sourceNumber: string;
   issueDate: string;
+  receivedDate?: string;
   deliveryDate: string;
   dueDate: string;
   paidAt: string;

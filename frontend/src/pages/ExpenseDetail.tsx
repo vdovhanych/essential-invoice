@@ -29,6 +29,7 @@ interface Expense {
   clientDic: string | null;
   clientEmail: string | null;
   issueDate: string;
+  receivedDate?: string | null;
   dueDate: string;
   deliveryDate: string | null;
   amount: number;
@@ -309,6 +310,12 @@ export default function ExpenseDetail() {
                 <dt className="text-[13px] text-text-muted">{t('detail.info.issueDate')}</dt>
                 <dd className="text-sm font-medium text-text tabular-nums">{formatDate(expense.issueDate)}</dd>
               </div>
+              {expense.receivedDate && (
+                <div className="flex justify-between">
+                  <dt className="text-[13px] text-text-muted">{t('detail.info.receivedDate')}</dt>
+                  <dd className="text-sm font-medium text-text tabular-nums">{formatDate(expense.receivedDate)}</dd>
+                </div>
+              )}
               <div className="flex justify-between">
                 <dt className="text-[13px] text-text-muted">{t('detail.info.dueDate')}</dt>
                 <dd className="text-sm font-medium text-text tabular-nums">{formatDate(expense.dueDate)}</dd>

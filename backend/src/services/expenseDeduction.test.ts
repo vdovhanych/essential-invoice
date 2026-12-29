@@ -42,6 +42,19 @@ describe('domestic VAT review on expense creation', () => {
     expect(() => expenseDeduction(expense, { ...profile, effectiveFrom: '2026-08-01' }, true, full)).toThrow('tax_point');
   });
 
+  it('validates a registration claim and calculates the car deduction using the saved profile', () => {
+    const payer = { ...profile, effectiveFrom: '2027-01-15' };
+    const claim = { ...full, assetKind: 'car', assetUseDate: '2026-08-03', registrationClaim: 'property',
+      registrationDate: payer.effectiveFrom, claimPeriod: '2027-01' };
+    expect(expenseDeduction(expense, payer, true, claim)).toMatchObject({ ...claim, deductibleTax: 168 });
+    expect(() => expenseDeduction(expense, payer, true, { ...claim, registrationDate: '2027-01-01' }))
+      .toThrow('registration_claim');
+    expect(() => expenseDeduction(expense, payer, true, { ...claim, claimPeriod: '2027-02' }))
+      .toThrow('registration_claim');
+    expect(() => expenseDeduction(expense, payer, true, { ...claim, receivedDate: '2027-02-01' }))
+      .toThrow('claim_period');
+  });
+
   it('enforces the same asset dates and unsupported car limit as the filing review', () => {
     const car = { ...expense, amount: 3000000, vat_amount: 630000, total: 3630000 };
     const claim = { ...full, assetKind: 'car', vatId: 'CZ00000027' };

@@ -9,6 +9,8 @@ export interface Purchase {
   supplier: string;
   vatId: string;
   taxPoint: string;
+  receivedDate?: string;
+  suggestedReceipt?: string;
   tax: number;
   total: number;
   fingerprint: string;
@@ -21,7 +23,7 @@ export default function VatPurchaseDecision({ purchase, period, busy, onSave }: 
   onSave: (values: Record<string, unknown>) => void;
 }) {
   const { t, i18n } = useTranslation('vat');
-  const [receivedDate, setReceivedDate] = useState('');
+  const [receivedDate, setReceivedDate] = useState(purchase.receivedDate || purchase.suggestedReceipt || '');
   const tooLate = receivedDate && new Date(receivedDate + 'T00:00:00') > periodDates(period).to;
   return (
     <details className="mt-1 text-text">
@@ -50,6 +52,8 @@ export default function VatPurchaseDecision({ purchase, period, busy, onSave }: 
           <input type="date" required className="input mt-1" max={pragueDate()} value={receivedDate}
             onChange={event => setReceivedDate(event.target.value)} />
         </label>
+        {purchase.suggestedReceipt && receivedDate === purchase.suggestedReceipt &&
+          <p className="text-xs text-text-secondary">{t('ai.legacyReceipt')}</p>}
         <label className="flex items-start gap-2">
           <input type="checkbox" className="mt-0.5 size-4 shrink-0 accent-accent" required />
           <span>{t('flow.confirmPurchase')}</span>

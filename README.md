@@ -34,6 +34,8 @@ A lightweight, self-hosted invoicing web application designed for Czech freelanc
 
 Open **VAT** from the sidebar or **More → VAT** on mobile. **Overview** opens the last completed month or quarter if filing is still pending. Otherwise it opens the current period. The app checks all three forms together for the selected period. See the deadline, estimated payment or excess, and why each filing applies. Follow links to resolve issues or confirm a simple domestic expense deduction in place. Download an Excel register with separate sheets for invoices and expenses. Open an invoice or expense to see which periods, return rows and statement sections it affects.
 
+When AI extraction is enabled, use it on an expense attachment or from **VAT → Documents**. Review the supplier VAT ID, tax point, VAT breakdown and proposed classification. The receipt date is separate from the issue date. Confirm the deduction yourself or leave it for later. The [VAT guide](docs/vat-filings.md) covers the review steps.
+
 For ordinary domestic purchases, choose a full, proportional or zero deduction when creating an expense. Confirm the tax point, receipt date and claim period where applicable. You can also record a purchase from a Czech nonpayer, leave the decision for later (default), or open the saved document in **VAT filings** for special cases.
 
 Expense VAT breakdown edits keep the single-rate summary in sync. AI extraction refreshes single-rate amounts together, preserving supplier rounding when amounts are unchanged. Existing mixed-rate amounts and currency stay intact, with a reminder to review them manually. Advance receipts for a later supply block VAT filing XML in the receipt period for accountant review.

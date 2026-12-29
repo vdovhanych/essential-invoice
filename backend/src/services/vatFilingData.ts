@@ -57,6 +57,8 @@ export function normalizeDocument(
         ? row.invoice_number
         : row.supplier_invoice_number || '',
     issueDate: date(row.issue_date),
+    // Keep saved fingerprints stable for documents without a receipt date.
+    ...(direction === 'received' && row.received_date && { receivedDate: date(row.received_date) }),
     deliveryDate: date(row.delivery_date),
     dueDate: date(row.due_date),
     paidAt: date(row.paid_at),
@@ -101,7 +103,7 @@ export async function loadFilingSnapshot(
     only ? [userId, only.id] : [userId],
   );
   const expenses = only?.direction === 'issued' ? { rows: [] } : await db.query(
-    `SELECT e.id, e.expense_number, e.supplier_invoice_number, e.issue_date, e.delivery_date,
+    `SELECT e.id, e.expense_number, e.supplier_invoice_number, e.issue_date, e.delivery_date, e.received_date,
     e.due_date, e.paid_at, e.status, e.currency, e.amount, e.vat_rate, e.vat_amount, e.total, e.exchange_rate,
     e.client_id, e.vat_breakdown, e.vat_filing, c.company_name AS client_name, c.dic AS client_dic
     FROM expenses e LEFT JOIN clients c ON c.id = e.client_id AND c.user_id = e.user_id

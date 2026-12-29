@@ -26,7 +26,7 @@ describe.skipIf(!enabled)('VAT filing migrations on real PostgreSQL', () => {
         // Reproduce pre-filing schema without modifying monetary fields or VAT lines.
         await db.query('DROP TABLE vat_filing_versions');
         await db.query(
-          'ALTER TABLE users DROP COLUMN vat_filing_profile; ALTER TABLE invoices DROP COLUMN vat_filing; ALTER TABLE expenses DROP COLUMN vat_filing; ALTER TABLE expenses DROP COLUMN vat_breakdown',
+          'ALTER TABLE users DROP COLUMN vat_filing_profile; ALTER TABLE invoices DROP COLUMN vat_filing; ALTER TABLE expenses DROP COLUMN vat_filing; ALTER TABLE expenses DROP COLUMN vat_breakdown, DROP COLUMN received_date',
         );
         await db.query(
           "INSERT INTO users(id,email,password_hash,name,vat_payer) VALUES ('00000000-0000-4000-8000-000000000001','migration@example.invalid','unused','Synthetic',true)",
@@ -40,13 +40,14 @@ describe.skipIf(!enabled)('VAT filing migrations on real PostgreSQL', () => {
       await initializeDatabase();
       await initializeDatabase();
       const { rows } = await pool.query(
-        "SELECT amount,vat_amount,total,vat_breakdown,vat_filing FROM expenses WHERE expense_number='LEGACY'",
+        "SELECT amount,vat_amount,total,vat_breakdown,vat_filing,received_date FROM expenses WHERE expense_number='LEGACY'",
       );
       expect(rows[0]).toMatchObject({
         amount: '100.01',
         vat_amount: '21.01',
         total: '121.02',
         vat_filing: null,
+        received_date: null,
         vat_breakdown: [{ rate: 21, base: 100.01, tax: 21.01 }],
       });
       expect(
@@ -154,6 +155,37 @@ describe.skipIf(!enabled)('VAT filing migrations on real PostgreSQL', () => {
       const racing = await create();
       const [submitted, deleted] = await Promise.all([mark(racing), remove(racing)]);
       expect([[200, 409], [404, 204]]).toContainEqual([submitted.status, deleted.status]);
+
+      // Verify the source dates and attachment marker through the actual API
+      // after upgrading a database that did not have a receipt date column.
+      const { expenseRouter } = await import('../routes/expenses');
+      app.use('/expenses', expenseRouter);
+      const source = {
+        issueDate: '2026-08-01', deliveryDate: '2026-07-31', receivedDate: '2026-08-03',
+        dueDate: '2026-08-15', supplierInvoiceNumber: '01234', amount: 150,
+        vatBreakdown: [{ rate: 21, base: 100, tax: 20.99 }, { rate: 12, base: 50, tax: 6 }],
+        fileName: 'invoice.pdf', fileData: 'eA==', fileMimeType: 'application/pdf',
+      };
+      const { id } = (await request(app).post('/expenses').send({
+        ...source, vatReview: { classification: 'domestic', deduction: 'full', claimPeriod: '2026-08',
+          receivedDate: source.receivedDate, vatId: 'CZ00000027' },
+      }).expect(201)).body;
+      const path = '/expenses/' + id;
+      expect((await request(app).get(path).expect(200)).body).toMatchObject(source);
+      const workspace = async () => (await request(app).get('/workspace').expect(200)).body.documents
+        .find((d: { id: string }) => d.id === id);
+      const saved = await workspace();
+      expect(saved).toMatchObject({ receivedDate: source.receivedDate, hasFile: true,
+        metadata: { reviewedFingerprint: saved.fingerprint, deductibleTax: 26.99 } });
+      expect(saved).not.toHaveProperty('fileData');
+      await request(app).put(path).send({ receivedDate: '2026-09-01' }).expect(200);
+      const updated = await workspace();
+      expect(updated.receivedDate).toBe('2026-09-01');
+      expect(updated.fingerprint).not.toBe(saved.fingerprint);
+      await request(app).put(path).send({ notes: 'Keep receipt' }).expect(200);
+      expect((await workspace()).receivedDate).toBe('2026-09-01');
+      await request(app).put(path).send({ receivedDate: null }).expect(200);
+      expect((await request(app).get(path).expect(200)).body.receivedDate).toBeNull();
 
       await pool.query('DELETE FROM users WHERE id=$1', [owner]);
       expect((await pool.query('SELECT id FROM vat_filing_versions WHERE user_id=$1', [owner])).rows).toHaveLength(0);

@@ -121,6 +121,7 @@
       "expenseNumber": "Expense number:",
       "invoiceNumber": "Invoice number:",
       "issueDate": "Issue date:",
+      "receivedDate": "Document received:",
       "dueDate": "Due date:",
       "paidAt": "Paid at:"
     },
