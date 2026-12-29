@@ -29,7 +29,13 @@ describe('Dashboard Routes', () => {
   });
 
   describe('GET /dashboard', () => {
-    it('should read paušální daň from users table, not settings', async () => {
+    it.each([
+      [false, null, null, true],
+      [true, null, null, false],
+      [true, 'payer', '2025-01-01', false],
+      [true, 'payer', '2099-01-01', true],
+      [false, 'identified', '2025-01-01', true],
+    ])('reads effective flat tax tracking from users for VAT flag %s and status %s from %s', async (payer, status, from, enabled) => {
       mockQuery.mockResolvedValueOnce({ rows: [] }); // Update overdue
       // Stats query
       mockQuery.mockResolvedValueOnce({
@@ -52,6 +58,7 @@ describe('Dashboard Routes', () => {
       // Paušální daň from users table
       mockQuery.mockResolvedValueOnce({
         rows: [{
+          vat_payer: payer, vat_filing_status: status, vat_effective_from: from,
           pausalni_dan_enabled: true,
           pausalni_dan_tier: 2,
           pausalni_dan_limit: 1500000
@@ -66,7 +73,7 @@ describe('Dashboard Routes', () => {
 
       expect(response.status).toBe(200);
       expect(response.body.pausalniDan).toBeDefined();
-      expect(response.body.pausalniDan.enabled).toBe(true);
+      expect(response.body.pausalniDan.enabled).toBe(enabled);
       expect(response.body.pausalniDan.tier).toBe(2);
       expect(response.body.pausalniDan.limit).toBe(1500000);
       expect(response.body.pausalniDan.invoicedThisYear).toBe(500000);

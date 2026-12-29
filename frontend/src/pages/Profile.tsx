@@ -8,6 +8,7 @@ import { User, Building, Upload, Trash2, Image, Landmark, ShieldAlert, Lock, Ale
 import StickySaveBar from '../components/StickySaveBar';
 import { SettingsGroup, SettingsRow, SettingsBackHeader } from '../components/SettingsList';
 import { getInitials } from '../utils/format';
+import { flatTaxAvailability } from '../utils/invoiceVat';
 
 const EMPTY_PASSWORDS = { currentPassword: '', newPassword: '', confirmPassword: '' };
 
@@ -62,6 +63,10 @@ export default function Profile() {
   const usesCompanyDic = formData.vatPayer || user?.vatFilingStatus === 'payer' || user?.vatFilingStatus === 'identified';
   // Last saved state — the save bar only appears once formData drifts from it
   const [savedForm, setSavedForm] = useState(initialFormData);
+  const flatTax = flatTaxAvailability({ ...user, vatPayer: formData.vatPayer });
+  const continuingFlatTax = flatTax === 'transition' && savedForm.pausalniDanEnabled;
+  const canTrackFlatTax = flatTax === 'available' || continuingFlatTax;
+  const pausalniDanEnabled = canTrackFlatTax && formData.pausalniDanEnabled;
 
   const [passwordData, setPasswordData] = useState(EMPTY_PASSWORDS);
 
@@ -94,12 +99,16 @@ export default function Profile() {
     e.preventDefault();
     setSaving(true);
     try {
-      await updateProfile(formData);
-      setSavedForm(formData);
+      const submitted = { ...formData, pausalniDanEnabled };
+      await updateProfile(submitted);
+      setSavedForm(submitted);
+      setFormData(current => current === formData ? submitted : current);
       toast.success(t('toast.profileUpdated'));
     } catch (err: unknown) {
       const error = err as Error;
-      toast.error(error.message || t('toast.profileUpdateFailed'));
+      toast.error(error.message === 'flat_tax_unavailable_for_vat_payer'
+        ? t('toast.vatConflict')
+        : error.message || t('toast.profileUpdateFailed'));
     } finally {
       setSaving(false);
     }
@@ -456,6 +465,11 @@ export default function Profile() {
             <p className="text-xs text-text-muted mt-1">
               {t(user?.vatFilingStatus ? 'company.vatManaged' : 'company.vatPayerHelp')}
             </p>
+            {!user?.vatFilingStatus && formData.vatPayer && formData.pausalniDanEnabled && (
+              <p role="status" className="text-sm text-text mt-2">
+                {t('company.vatDisablesFlatTax')}
+              </p>
+            )}
             <Link className="inline-flex min-h-11 items-center text-sm text-accent underline" to="/vat-filings?section=profile">
               {t('company.vatRegistration')}
             </Link>
@@ -514,14 +528,14 @@ export default function Profile() {
 
         {/* Paušální daň section */}
         <div id="pausalni-dan" className="flex items-center space-x-3 scroll-mt-6">
-          <div className="p-2 bg-emerald-100 dark:bg-emerald-900/30 rounded-lg">
-            <Landmark className="h-5 w-5 text-emerald-600 dark:text-emerald-400" />
+          <div className="p-2 bg-success-bg rounded-lg">
+            <Landmark className="h-5 w-5 text-success" />
           </div>
           <h2 className="text-[15px] font-semibold text-text">{t('pausalniDan.heading')}</h2>
         </div>
 
-        <p className="text-sm text-text-muted">
-          {t('pausalniDan.description')}
+        <p id="flat-tax-help" role="status" className="text-sm text-text-muted">
+          {t(continuingFlatTax ? 'pausalniDan.vatTransition' : canTrackFlatTax ? 'pausalniDan.description' : 'pausalniDan.vatBlocked')}
         </p>
 
         <div className="space-y-4">
@@ -529,14 +543,16 @@ export default function Profile() {
             <input
               type="checkbox"
               name="pausalniDanEnabled"
-              checked={formData.pausalniDanEnabled}
+              aria-describedby="flat-tax-help"
+              checked={pausalniDanEnabled}
+              disabled={!canTrackFlatTax}
               onChange={handleChange}
               className="rounded-sm border-border-strong text-accent"
             />
             <span className="text-sm text-text-muted">{t('pausalniDan.enable')}</span>
           </label>
 
-          {formData.pausalniDanEnabled && (
+          {pausalniDanEnabled && (
             <>
               <div>
                 <label className="label">{t('pausalniDan.tierLabel')}</label>

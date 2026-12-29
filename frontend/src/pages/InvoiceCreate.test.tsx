@@ -100,6 +100,15 @@ describe('InvoiceCreate', () => {
     expect(screen.getByText('Rozpis DPH').closest('details')).not.toHaveAttribute('open');
   });
 
+  it('warns an undated payer about a zero standard rate and clears the warning after correction', async () => {
+    renderPage();
+    const vat = await screen.findByRole('combobox', { name: 'DPH' });
+    fireEvent.change(vat, { target: { value: '0' } });
+    expect(screen.getByRole('alert')).toHaveTextContent('Zkontrolujte sazby DPH');
+    fireEvent.change(vat, { target: { value: '21' } });
+    expect(screen.queryByText(/Zkontrolujte sazby DPH/)).not.toBeInTheDocument();
+  });
+
   it('applies the registration boundary to inherited rates using the tax point, preserving explicit rates', async () => {
     Object.assign(authUser, { vatPayer: false, vatFilingStatus: 'payer', vatFilingEffectiveFrom: '2027-01-15' });
     renderPage();
@@ -209,6 +218,7 @@ describe('InvoiceCreate', () => {
 
     await waitFor(() => {
       expect(screen.getByText(/61\s?% limitu paušální daně/)).toBeInTheDocument();
+      expect(screen.getByText(/Orientační výpočet zahrnuje i DPH/)).toBeVisible();
     });
   });
 

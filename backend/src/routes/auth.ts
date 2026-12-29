@@ -1,4 +1,5 @@
-import { vatStatusOn } from '../utils/vatStatus';
+import { flatTaxEnabled, vatStatusOn } from '../utils/vatStatus';
+import { updateTaxProfile } from '../services/userTaxSettings';
 import { Router, Request, Response } from 'express';
 import { body, validationResult } from 'express-validator';
 import bcrypt from 'bcryptjs';
@@ -170,7 +171,7 @@ authRouter.get('/me', authenticateToken, async (req: AuthRequest, res: Response)
       vatFilingStatus: user.vat_filing_status ?? null,
       vatFilingFrequency: user.vat_filing_frequency ?? null,
       onboardingCompleted: user.onboarding_completed,
-      pausalniDanEnabled: user.pausalni_dan_enabled,
+      pausalniDanEnabled: flatTaxEnabled(user),
       pausalniDanTier: user.pausalni_dan_tier,
       pausalniDanLimit: user.pausalni_dan_limit,
       language: user.language || 'cs',
@@ -187,35 +188,39 @@ authRouter.get('/me', authenticateToken, async (req: AuthRequest, res: Response)
 authRouter.put('/me', authenticateToken, async (req: AuthRequest, res: Response) => {
   const { name, companyName, companyIco, companyDic, companyAddress, bankAccount, bankCode, vatPayer, onboardingCompleted, pausalniDanEnabled, pausalniDanTier, pausalniDanLimit, language } = req.body;
 
+  if ((vatPayer != null && typeof vatPayer !== 'boolean') ||
+      (pausalniDanEnabled != null && typeof pausalniDanEnabled !== 'boolean')) {
+    return res.status(400).json({ error: 'Invalid tax settings' });
+  }
+
   try {
-    const result = await query(
-      `UPDATE users SET
-        name = COALESCE($1, name),
-        company_name = $2,
-        company_ico = $3,
-        company_dic = $4,
-        company_address = $5,
-        bank_account = $6,
-        bank_code = $7,
-        vat_payer = COALESCE((vat_filing_profile->>'status') = 'payer', $8, vat_payer),
-        onboarding_completed = COALESCE($9, onboarding_completed),
-        pausalni_dan_enabled = COALESCE($10, pausalni_dan_enabled),
-        pausalni_dan_tier = COALESCE($11, pausalni_dan_tier),
-        pausalni_dan_limit = COALESCE($12, pausalni_dan_limit),
-        language = COALESCE($13, language),
-        updated_at = CURRENT_TIMESTAMP
-       WHERE id = $14
-       RETURNING id, email, name, company_name, company_ico, company_dic, company_address, bank_account, bank_code, vat_payer, vat_filing_profile->>'status' AS vat_filing_status,
-        vat_filing_profile->>'effectiveFrom' AS vat_effective_from,
-        vat_filing_profile->>'frequency' AS vat_filing_frequency, onboarding_completed, pausalni_dan_enabled, pausalni_dan_tier, pausalni_dan_limit, language`,
-      [name, companyName, companyIco, companyDic, companyAddress, bankAccount, bankCode, vatPayer, onboardingCompleted, pausalniDanEnabled, pausalniDanTier, pausalniDanLimit, language, req.userId]
+    const result = await updateTaxProfile(req.userId!, { vatPayer, pausalniDanEnabled }, (db, payer, flatTax) =>
+      db.query(
+        `UPDATE users SET
+          name = COALESCE($1, name),
+          company_name = $2,
+          company_ico = $3,
+          company_dic = $4,
+          company_address = $5,
+          bank_account = $6,
+          bank_code = $7,
+          vat_payer = $8,
+          onboarding_completed = COALESCE($9, onboarding_completed),
+          pausalni_dan_enabled = $10,
+          pausalni_dan_tier = COALESCE($11, pausalni_dan_tier),
+          pausalni_dan_limit = COALESCE($12, pausalni_dan_limit),
+          language = COALESCE($13, language),
+          updated_at = CURRENT_TIMESTAMP
+         WHERE id = $14
+         RETURNING id, email, name, company_name, company_ico, company_dic, company_address, bank_account, bank_code, vat_payer, vat_filing_profile->>'status' AS vat_filing_status,
+          vat_filing_profile->>'effectiveFrom' AS vat_effective_from,
+          vat_filing_profile->>'frequency' AS vat_filing_frequency, onboarding_completed, pausalni_dan_enabled, pausalni_dan_tier, pausalni_dan_limit, language`,
+        [name, companyName, companyIco, companyDic, companyAddress, bankAccount, bankCode, payer, onboardingCompleted, flatTax, pausalniDanTier, pausalniDanLimit, language, req.userId]
+      ),
     );
+    if (result.error) return res.status(result.status).json({ error: result.error });
 
-    if (result.rows.length === 0) {
-      return res.status(404).json({ error: 'User not found' });
-    }
-
-    const user = result.rows[0];
+    const user = result.data.rows[0];
     res.json({
       id: user.id,
       email: user.email,
@@ -231,7 +236,7 @@ authRouter.put('/me', authenticateToken, async (req: AuthRequest, res: Response)
       vatFilingStatus: user.vat_filing_status ?? null,
       vatFilingFrequency: user.vat_filing_frequency ?? null,
       onboardingCompleted: user.onboarding_completed,
-      pausalniDanEnabled: user.pausalni_dan_enabled,
+      pausalniDanEnabled: flatTaxEnabled(user),
       pausalniDanTier: user.pausalni_dan_tier,
       pausalniDanLimit: user.pausalni_dan_limit,
       language: user.language || 'cs'

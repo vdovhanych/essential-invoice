@@ -9,8 +9,10 @@ import jwt from 'jsonwebtoken';
 import crypto from 'crypto';
 
 // Mock the database module
+const lockedProfile = vi.hoisted(() => ({ query: vi.fn(), release: vi.fn() }));
 vi.mock('../db/init.js', () => ({
-  query: vi.fn()
+  query: vi.fn(),
+  pool: { connect: async () => lockedProfile },
 }));
 
 // Mock the global email sender
@@ -37,6 +39,10 @@ describe('Auth Routes', () => {
 
   beforeEach(() => {
     vi.clearAllMocks();
+    lockedProfile.query.mockImplementation(async (sql, params) => {
+      if (sql.startsWith('UPDATE')) return mockedQuery(sql, params);
+      return { rows: [{ vat_payer: false, pausalni_dan_enabled: false }] };
+    });
     process.env.JWT_SECRET = 'test-secret-at-least-16-chars';
     // Restore default mock implementations after clearAllMocks
     mockedIsGlobalSmtpConfigured.mockReturnValue(false);
@@ -330,7 +336,7 @@ describe('Auth Routes', () => {
           company_address: 'Test Address',
           bank_account: '123456789',
           bank_code: '0100',
-          vat_payer: true,
+          vat_payer: false,
           onboarding_completed: true,
           pausalni_dan_enabled: true,
           pausalni_dan_tier: 2,
@@ -387,16 +393,22 @@ describe('Auth Routes', () => {
   describe.each(['get', 'put'] as const)('%s /auth/me filing status', method => {
     it('does not present a future registration as active today', async () => {
       const token = jwt.sign({ userId: 'owner', email: 'test@example.com' }, 'test-secret-at-least-16-chars');
-      mockedQuery.mockResolvedValueOnce({ rows: [{
+      const future = {
         id: 'owner', vat_payer: true, vat_filing_status: 'payer', vat_effective_from: '2099-01-15',
-      }] } as any);
+        pausalni_dan_enabled: true,
+      };
+      lockedProfile.query.mockResolvedValueOnce({}).mockResolvedValueOnce({ rows: [future] });
+      mockedQuery.mockResolvedValueOnce({ rows: [future] } as any);
       const response = await request(app)[method]('/auth/me')
         .set('Authorization', 'Bearer ' + token)
         .send(method === 'put' ? { vatPayer: false } : undefined);
       expect(response.body).toMatchObject({
-        vatPayer: false, vatFilingStatus: 'payer', vatFilingEffectiveFrom: '2099-01-15',
+        vatPayer: false, vatFilingStatus: 'payer', vatFilingEffectiveFrom: '2099-01-15', pausalniDanEnabled: true,
       });
-      if (method === 'put') expect(mockedQuery.mock.calls[0][0]).toContain("COALESCE((vat_filing_profile->>'status') = 'payer'");
+      if (method === 'put') {
+        expect(mockedQuery.mock.calls[0][1]?.[7]).toBe(true);
+        expect(mockedQuery.mock.calls[0][1]?.[9]).toBe(true);
+      }
     });
 
     it.each(['identified', 'payer', 'nonpayer', null])('returns saved status %s without the taxpayer profile', async status => {
@@ -418,6 +430,80 @@ describe('Auth Routes', () => {
       expect(mockedQuery.mock.calls[0][0]).toContain("vat_filing_profile->>'status' AS vat_filing_status");
       expect(mockedQuery.mock.calls[0][1]).toContain(userId);
       expect(mockedQuery.mock.calls[0][1]).not.toContain('ignored');
+    });
+  });
+
+  describe('flat tax and VAT settings', () => {
+    const owner = 'test-user-id';
+    const token = jwt.sign({ userId: owner }, 'test-secret-at-least-16-chars');
+    const update = (data: object) => request(app).put('/auth/me').set('Authorization', 'Bearer ' + token).send(data);
+
+    it('hides a legacy conflicting setting but retains the saved tier and limit', async () => {
+      mockedQuery.mockResolvedValueOnce({ rows: [{
+        vat_payer: true, pausalni_dan_enabled: true, pausalni_dan_tier: 2, pausalni_dan_limit: 1500000,
+      }] } as any);
+      const result = await request(app).get('/auth/me').set('Authorization', 'Bearer ' + token);
+      expect(result.body).toMatchObject({
+        vatPayer: true, pausalniDanEnabled: false, pausalniDanTier: 2, pausalniDanLimit: 1500000,
+      });
+    });
+
+    it.each([
+      [{ vat_payer: false }, { vatPayer: true, pausalniDanEnabled: true }],
+      [{ vat_payer: true }, { pausalniDanEnabled: true }],
+      [{ vat_payer: true, vat_filing_status: 'payer', vat_effective_from: '2024-01-01' },
+       { vatPayer: false, pausalniDanEnabled: true }],
+    ])('refuses a conflicting update atomically for %j', async (saved, data) => {
+      lockedProfile.query.mockResolvedValueOnce({}).mockResolvedValueOnce({ rows: [saved] });
+      await update(data).expect(409, { error: 'flat_tax_unavailable_for_vat_payer' });
+      expect(lockedProfile.query).toHaveBeenCalledWith(expect.stringContaining('WHERE id = $1 FOR UPDATE'), [owner]);
+      expect(lockedProfile.query).toHaveBeenLastCalledWith('ROLLBACK');
+      expect(lockedProfile.release).toHaveBeenCalledOnce();
+      expect(mockedQuery).not.toHaveBeenCalled();
+    });
+
+    it.each([true, false])('allows a mid-year payer to keep tracking only if already enabled (%s)', async wasEnabled => {
+      vi.useFakeTimers({ toFake: ['Date'] });
+      try {
+        vi.setSystemTime(new Date('2026-07-14T11:00:00Z'));
+        const saved = {
+          vat_payer: true, vat_filing_status: 'payer', vat_effective_from: '2026-07-14',
+          pausalni_dan_enabled: wasEnabled,
+        };
+        lockedProfile.query.mockResolvedValueOnce({}).mockResolvedValueOnce({ rows: [saved] });
+        mockedQuery.mockResolvedValueOnce({ rows: [saved] } as any);
+        const response = await update({ language: 'en', pausalniDanEnabled: true });
+        if (wasEnabled) {
+          expect(response.status).toBe(200);
+          expect(response.body).toMatchObject({ vatPayer: true, pausalniDanEnabled: true });
+          expect(mockedQuery.mock.calls[0][1]?.[9]).toBe(true);
+        } else {
+          expect(response.status).toBe(409);
+          expect(mockedQuery).not.toHaveBeenCalled();
+        }
+      } finally {
+        vi.useRealTimers();
+      }
+    });
+
+    it('does not coerce strings to tax flags', async () => {
+      await update({ vatPayer: 'false', pausalniDanEnabled: true }).expect(400);
+      await update({ vatPayer: true, pausalniDanEnabled: 'true' }).expect(400);
+      expect(lockedProfile.query).not.toHaveBeenCalled();
+    });
+
+    it.each([
+      [{ vat_payer: false, pausalni_dan_enabled: true }, { vatPayer: true }, true, false],
+      [{ vat_payer: false, vat_filing_status: 'identified', vat_effective_from: '2024-01-01' },
+       { vatPayer: true, pausalniDanEnabled: true }, false, true],
+      [{ vat_payer: true, pausalni_dan_enabled: true }, { language: 'en' }, true, false],
+    ])('saves consistent tax flags when updating %j', async (saved, data, payer, enabled) => {
+      lockedProfile.query.mockResolvedValueOnce({}).mockResolvedValueOnce({ rows: [saved] });
+      mockedQuery.mockResolvedValueOnce({ rows: [{ vat_payer: payer, pausalni_dan_enabled: enabled }] } as any);
+      await update(data).expect(200);
+      const values = mockedQuery.mock.calls[0][1]!;
+      expect([values[7], values[9], values[13]]).toEqual([payer, enabled, owner]);
+      expect(lockedProfile.query).toHaveBeenLastCalledWith('COMMIT');
     });
   });
 
@@ -503,7 +589,7 @@ describe('Auth Routes', () => {
           company_address: 'Test Address',
           bank_account: '123456789',
           bank_code: '0100',
-          vat_payer: true,
+          vat_payer: false,
           onboarding_completed: true,
           pausalni_dan_enabled: true,
           pausalni_dan_tier: 2,

@@ -364,6 +364,9 @@ export default function Dashboard() {
             : t('pausalniDan.headroom', { amount: formatCurrency(projection.headroom) })}
         </span>
       </div>
+      {user?.vatPayer && (
+        <p className="mt-2 text-xs text-text-muted">{t('pausalniDan.grossEstimate')}</p>
+      )}
     </div>
   );
 

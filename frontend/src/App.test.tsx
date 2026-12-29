@@ -87,7 +87,22 @@ it.each(layouts)('keeps registration reachable without showing VAT tools to nonp
   }
   fireEvent.click(await screen.findByRole('link', { name: 'Nastavení DPH a identifikované osoby' }));
   expect(await screen.findByLabelText('Registrace k DPH')).toHaveValue('nonpayer');
+  expect(screen.queryByRole('button', { name: 'Uložit' })).not.toBeInTheDocument();
   expect(screen.queryByRole('button', { name: 'Doklady' })).not.toBeInTheDocument();
+});
+
+it.each(layouts)('explains disabled flat tax tracking to a VAT payer at %i px in %s mode', async (width, theme) => {
+  vi.stubGlobal('innerWidth', width);
+  localStorage.setItem('theme-preference', theme);
+  render(<MemoryRouter initialEntries={['/profile/bank']}>
+    <ThemeProvider><App /></ThemeProvider>
+  </MemoryRouter>);
+  const toggle = await screen.findByLabelText('Používám paušální daň');
+  expect(document.documentElement.classList.contains('dark')).toBe(theme === 'dark');
+  expect(toggle).toBeVisible();
+  expect(toggle).toBeDisabled();
+  expect(toggle).not.toBeChecked();
+  expect(toggle).toHaveAccessibleDescription(/Plátce DPH nemůže/);
 });
 
 it.each(layouts)('separates VAT from the accountant ZIP at %i px in %s mode', async (width, theme) => {

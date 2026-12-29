@@ -21,7 +21,7 @@
     "statusAll": "All",
     "noReceiptChip": "No receipt",
     "receiptMissing": "Receipt missing",
-    "flatRateBanner": "You're on the flat-rate scheme, so expenses don't reduce your tax. They're logged here for your own records and for your accountant.",
+    "flatRateBanner": "The flat tax income tracker uses revenue only. Expenses do not affect the tracked amount.",
     "hideBanner": "Hide this",
     "shownOf": "{{shown}} of {{total}} shown",
     "noMatch": "No expenses match your filters",
@@ -90,7 +90,7 @@
     "toast": {
       "saveFailed": "Failed to save expense"
     },
-    "flatRateNote": "Flat rate — this won't change your tax. Saved for your records."
+    "flatRateNote": "This expense will not affect your flat tax income tracker."
   },
   "detail": {
     "title": "Expense {{number}}",

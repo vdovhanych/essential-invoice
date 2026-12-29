@@ -1,4 +1,4 @@
-import { beforeEach, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { MemoryRouter } from 'react-router-dom';
 import VatFilings from './VatFilings';
@@ -28,6 +28,7 @@ function periodData(period: string) {
     documents: [], versions: [],
   };
 }
+afterEach(() => vi.useRealTimers());
 beforeEach(async () => {
   vi.resetAllMocks();
   registration = { vatPayer: true };
@@ -55,9 +56,74 @@ it.each([
   });
   render(<MemoryRouter initialEntries={['/vat-filings' + query]}><VatFilings /></MemoryRouter>);
   expect(await screen.findByLabelText('VAT status')).toHaveValue('nonpayer');
+  expect(screen.queryByLabelText('VAT status effective from')).not.toBeInTheDocument();
+  expect(screen.queryByRole('button', { name: 'Save' })).not.toBeInTheDocument();
   expect(screen.queryByRole('navigation', { name: 'VAT filings' })).not.toBeInTheDocument();
   expect(screen.queryByLabelText('Transaction classification')).not.toBeInTheDocument();
   expect(api.get).not.toHaveBeenCalledWith(expect.stringContaining('/period?'));
+});
+
+it('keeps suggested filing details hidden and clean until a nonpayer selects a registration', async () => {
+  registration = { vatPayer: false };
+  vi.mocked(api.get).mockResolvedValueOnce({
+    vatPayer: false, profile: null, documents: [],
+    profileDefaults: { status: 'nonpayer', firstName: 'Jana' },
+  });
+  render(<MemoryRouter initialEntries={['/vat-filings?section=profile']}><VatFilings /></MemoryRouter>);
+  const status = await screen.findByLabelText('VAT status');
+  expect(screen.queryByLabelText('First name')).not.toBeInTheDocument();
+  expect(screen.queryByRole('button', { name: 'Save' })).not.toBeInTheDocument();
+  fireEvent.change(status, { target: { value: 'payer' } });
+  expect(screen.getByLabelText('First name')).toHaveValue('Jana');
+  expect(screen.queryByText(/flat tax income limit/)).not.toBeInTheDocument();
+  fireEvent.change(screen.getByLabelText('First name'), { target: { value: 'Eva' } });
+  fireEvent.click(screen.getByRole('button', { name: 'Discard' }));
+  expect(status).toHaveValue('nonpayer');
+  expect(screen.queryByRole('button', { name: 'Save' })).not.toBeInTheDocument();
+  fireEvent.change(status, { target: { value: 'identified' } });
+  expect(screen.getByLabelText('First name')).toHaveValue('Jana');
+  fireEvent.change(screen.getByLabelText('VAT status effective from'), { target: { value: '2027-01-01' } });
+  fireEvent.change(status, { target: { value: 'nonpayer' } });
+  expect(screen.queryByRole('button', { name: 'Save' })).not.toBeInTheDocument();
+  expect(api.put).not.toHaveBeenCalled();
+});
+
+it('saves a change to nonpayer without applying edits hidden by the status switch', async () => {
+  vi.mocked(api.get).mockResolvedValueOnce({
+    vatPayer: true, documents: [],
+    profile: { status: 'payer', frequency: 'monthly', effectiveFrom: '2026-03-01', firstName: 'Jana' },
+  });
+  render(<MemoryRouter initialEntries={['/vat-filings?section=profile']}><VatFilings /></MemoryRouter>);
+  fireEvent.change(await screen.findByLabelText('First name'), { target: { value: 'Eva' } });
+  fireEvent.change(screen.getByLabelText('VAT status'), { target: { value: 'nonpayer' } });
+  expect(screen.queryByLabelText('First name')).not.toBeInTheDocument();
+  fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+  await waitFor(() => expect(refreshUser).toHaveBeenCalledOnce());
+  expect(api.put).toHaveBeenCalledWith('/vat-filings/profile', expect.objectContaining({
+    status: 'nonpayer', firstName: 'Jana',
+  }));
+});
+
+it('previews the effect of the VAT registration date on existing flat tax tracking', async () => {
+  vi.setSystemTime(new Date('2026-09-10T12:00:00Z'));
+  registration = { vatPayer: false, pausalniDanEnabled: true };
+  render(<MemoryRouter initialEntries={['/vat-filings?section=profile']}><VatFilings /></MemoryRouter>);
+  const status = await screen.findByLabelText('VAT status');
+  fireEvent.change(status, { target: { value: 'payer' } });
+  expect(screen.getByRole('status')).toHaveTextContent(/Enter the effective registration date/);
+  const date = screen.getByLabelText('VAT status effective from');
+  fireEvent.change(date, { target: { value: '2027-01-01' } });
+  expect(screen.getByRole('status')).toHaveTextContent(/stop tracking.*1 January 2027/);
+  fireEvent.change(date, { target: { value: '2027-04-01' } });
+  expect(screen.getByRole('status')).toHaveTextContent(/keep tracking.*31 December 2027/);
+  fireEvent.change(date, { target: { value: '2026-09-10' } });
+  expect(screen.getByRole('status')).toHaveTextContent(/keep tracking.*31 December 2026/);
+  for (const value of ['2026-01-01', '2025-11-15']) {
+    fireEvent.change(date, { target: { value } });
+    expect(screen.getByRole('status')).toHaveTextContent(/stop tracking.*when you save/);
+  }
+  fireEvent.change(status, { target: { value: 'identified' } });
+  expect(screen.queryByText(/flat tax income limit/)).not.toBeInTheDocument();
 });
 
 it.each(['payer', 'identified'])('unlocks the workspace after saving registration as %s', async status => {
@@ -359,13 +425,15 @@ it('identifies the submitted comparison, shows removed documents and downloads t
 
 it('renders Czech labels and allows URL navigation to the taxpayer form', async () => {
   await i18n.changeLanguage('cs');
+  registration = { vatPayer: false, pausalniDanEnabled: true };
   render(
     <MemoryRouter initialEntries={['/vat-filings?section=profile']}>
       <VatFilings />
     </MemoryRouter>,
   );
-  expect(await screen.findByLabelText('Registrace k DPH')).toBeInTheDocument();
+  fireEvent.change(await screen.findByLabelText('Registrace k DPH'), { target: { value: 'payer' } });
   expect(screen.getByLabelText('Zdaňovací období')).toBeInTheDocument();
+  expect(screen.getByRole('status')).toHaveTextContent(/limit paušální daně/);
 });
 
 it('saves tax dates entered by native date-picker input events', async () => {

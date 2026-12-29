@@ -33,6 +33,7 @@
     "newerYears": "Newer years"
   },
   "pausalniDan": {
+    "grossEstimate": "This estimate includes VAT charged on invoices.",
     "label": "Flat-rate tax (tier {{tier}})",
     "remaining": "{{amount}} remaining",
     "limitExceeded": "Limit exceeded – risk of exclusion from the regime",

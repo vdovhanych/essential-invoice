@@ -107,6 +107,29 @@ describe('Onboarding Component', () => {
     expect(screen.getByText('Limit příjmů')).toBeInTheDocument();
   });
 
+  it.each([true, false])('only submits VAT for a payer (flat-rate tax selected first: %s)', async selectedFirst => {
+    renderOnboarding();
+    const tracking = screen.getByLabelText('Používám paušální daň');
+    const vat = screen.getByLabelText('Jsem plátce DPH');
+    if (selectedFirst) fireEvent.click(tracking);
+    fireEvent.click(vat);
+    expect(tracking).not.toBeChecked();
+    expect(tracking).toBeDisabled();
+    expect(tracking).toHaveAccessibleDescription(/Plátce DPH nemůže/);
+    expect(screen.queryByText('Pásmo paušální daně')).not.toBeInTheDocument();
+
+    fireEvent.click(vat);
+    expect(tracking).toBeEnabled();
+    expect((tracking as HTMLInputElement).checked).toBe(selectedFirst);
+    fireEvent.click(vat);
+    fireEvent.click(screen.getByText('Další'));
+    fireEvent.click(screen.getByText('Dokončit'));
+    await waitFor(() => expect(mockNavigate).toHaveBeenCalled());
+    expect(mockUpdateProfile).toHaveBeenCalledWith(expect.objectContaining({
+      vatPayer: true, pausalniDanEnabled: false, onboardingCompleted: true,
+    }));
+  });
+
   it('clicking "Další" advances to step 2', () => {
     renderOnboarding();
 

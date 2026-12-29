@@ -58,6 +58,12 @@
     "useWorkspace": "Pro tento doklad otevřete po uložení sekci DPH a ověřte období a registraci."
   },
   "profileHint": "Pro české OSVČ. Zadejte datum účinnosti registrace podle rozhodnutí. V roce registrace a zpravidla i v následujícím roce zvolte měsíční období. Výchozí sazba na nových fakturách se řídí datem plnění. Zkontrolujte také opakované faktury.",
+  "flatTax": {
+    "date": "Zadejte datum účinnosti registrace. Podle něj aplikace určí, do kdy bude sledovat limit paušální daně.",
+    "stop": "Po uložení registrace přestane aplikace sledovat limit paušální daně.",
+    "january": "Od 1. 1. {{year}} přestane aplikace sledovat limit paušální daně.",
+    "transition": "Při registraci v průběhu roku bude aplikace dál sledovat limit paušální daně do 31. 12. {{year}}."
+  },
   "companyVatMismatch": "DIČ pro podání se liší od firemního DIČ nebo ve firemním profilu chybí. Údaj pro faktury se nepřepíše automaticky.",
   "documentHint": "Zařazení potvrďte výslovně; historické doklady nemají rozhodnutí o odpočtu.",
   "reviewed": "Zkontrolováno",

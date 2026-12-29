@@ -312,6 +312,38 @@ describe('user-scoped immutable VAT exports', () => {
   });
 });
 
+it.each([
+  ['payer', '2026-01-01', false],
+  ['payer', '2025-08-01', false],
+  ['payer', '2026-07-14', true],
+  ['payer', '2027-01-01', true],
+  ['identified', '2025-08-01', true],
+  ['nonpayer', '', true],
+] as const)('updates VAT and flat tax tracking together for %s from %s', async (status, effectiveFrom, enabled) => {
+  vi.useFakeTimers({ toFake: ['Date'] });
+  try {
+    vi.setSystemTime(new Date('2026-08-01T10:00:00Z'));
+    mocks.dbQuery.mockResolvedValueOnce({}).mockResolvedValueOnce({
+      rows: [{ vat_payer: false, pausalni_dan_enabled: true }],
+    });
+    await request(app).put('/vat-filings/profile').send({ ...profile, status, effectiveFrom }).expect(200);
+    const [, params] = mocks.dbQuery.mock.calls.find(([sql]) => sql.includes('UPDATE users'))!;
+    expect(params.slice(1)).toEqual([status === 'payer', enabled, user]);
+    expect(mocks.dbQuery).toHaveBeenLastCalledWith('COMMIT');
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
+it('does not resurrect expired tracking when a VAT profile is changed back to nonpayer', async () => {
+  mocks.dbQuery.mockResolvedValueOnce({}).mockResolvedValueOnce({ rows: [{
+    vat_payer: true, vat_filing_status: 'payer', vat_effective_from: '2024-06-01', pausalni_dan_enabled: true,
+  }] });
+  await request(app).put('/vat-filings/profile').send({ ...profile, status: 'nonpayer', effectiveFrom: '' }).expect(200);
+  const [, params] = mocks.dbQuery.mock.calls.find(([sql]) => sql.includes('UPDATE users'))!;
+  expect(params.slice(1)).toEqual([false, false, user]);
+});
+
 it('accepts only a following-year approval matching the payer registration', async () => {
   const values = { ...profile, frequency: 'quarterly', quarterlyApprovalYear: 2027 };
   for (const change of [
@@ -320,11 +352,12 @@ it('accepts only a following-year approval matching the payer registration', asy
   ]) {
     await request(app).put('/vat-filings/profile').send({ ...values, ...change }).expect(400);
   }
-  expect(mocks.query).not.toHaveBeenCalled();
+  expect(mocks.dbQuery).not.toHaveBeenCalled();
+  mocks.dbQuery.mockResolvedValueOnce({}).mockResolvedValueOnce({ rows: [{ vat_payer: false }] });
   await request(app).put('/vat-filings/profile').send(values).expect(200);
-  const [sql, params] = mocks.query.mock.calls[0];
-  expect(sql).toContain('WHERE id = $3');
-  expect(params.slice(1)).toEqual([true, user]);
+  const [sql, params] = mocks.dbQuery.mock.calls.find(([sql]) => sql.includes('UPDATE users'))!;
+  expect(sql).toContain('WHERE id = $4');
+  expect(params.slice(1)).toEqual([true, false, user]);
   expect(JSON.parse(params[0]).quarterlyApprovalYear).toBe(2027);
 });
 

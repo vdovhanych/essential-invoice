@@ -6,6 +6,7 @@ import type { FilingIssue, FilingReview, FilingSnapshot } from '../services/vatF
 import { filingProfileDefaults } from '../services/vatFilingDefaults';
 import { expenseVatBreakdown, expenseVatTotals } from '../utils/expenseVat';
 import { Router, type Response } from 'express';
+import { updateTaxProfile } from '../services/userTaxSettings';
 import { todayInPrague } from '../utils/vatStatus';
 import { pool, query } from '../db/init';
 import type { AuthRequest } from '../middleware/auth';
@@ -135,10 +136,14 @@ vatFilingRouter.put('/profile', async (req: AuthRequest, res) => {
     [...fields, 'status', 'personType', 'frequency', 'quarterlyApprovalYear'].map((k) => [k, p[k]]),
   );
   try {
-    await query(
-      'UPDATE users SET vat_filing_profile = $1, vat_payer = $2, updated_at = CURRENT_TIMESTAMP WHERE id = $3',
-      [JSON.stringify(clean), p.status === 'payer', req.userId],
+    const result = await updateTaxProfile(req.userId!, { filing: p }, (db, payer, flatTax) =>
+      db.query(
+        `UPDATE users SET vat_filing_profile = $1, vat_payer = $2,
+           pausalni_dan_enabled = $3, updated_at = CURRENT_TIMESTAMP WHERE id = $4`,
+        [JSON.stringify(clean), payer, flatTax, req.userId],
+      ),
     );
+    if (result.error) return res.status(result.status).json({ error: result.error });
     res.json(clean);
   } catch {
     fail(res);

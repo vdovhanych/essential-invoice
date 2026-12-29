@@ -35,6 +35,7 @@
     "newerYears": "Novější roky"
   },
   "pausalniDan": {
+    "grossEstimate": "Orientační výpočet zahrnuje i DPH z faktur.",
     "label": "Paušální daň ({{tier}}. pásmo)",
     "remaining": "Zbývá {{amount}}",
     "limitExceeded": "Limit překročen – hrozí vyřazení z režimu",

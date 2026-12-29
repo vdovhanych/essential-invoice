@@ -58,6 +58,12 @@
     "useWorkspace": "Choose Save and open in VAT to check the period and registration."
   },
   "profileHint": "For Czech sole traders. Enter the effective registration date from the tax office decision. Use monthly periods in the registration year and normally the following year. New invoice defaults follow the tax point. Check recurring invoices too.",
+  "flatTax": {
+    "date": "Enter the effective registration date to see when the app will stop tracking your flat tax income limit.",
+    "stop": "The app will stop tracking your flat tax income limit when you save this registration.",
+    "january": "The app will stop tracking your flat tax income limit on 1 January {{year}}.",
+    "transition": "For a mid-year registration, the app will keep tracking your flat tax income limit through 31 December {{year}}."
+  },
   "companyVatMismatch": "The company VAT ID is missing or differs from the filing VAT ID. Saving this form leaves the ID on invoices unchanged.",
   "documentHint": "Review classifications explicitly; historical records have no deduction decision.",
   "reviewed": "Reviewed",
