@@ -1,4 +1,4 @@
-import { needsVatReview, payerAtTaxPoint, pragueDate } from '../utils/invoiceVat';
+import { invoiceVatMode, needsVatReview, payerAtTaxPoint, pragueDate } from '../utils/invoiceVat';
 import { useState, useEffect } from 'react';
 import { useParams, useNavigate } from 'react-router-dom';
 import { useTranslation } from 'react-i18next';
@@ -351,7 +351,7 @@ export default function RecurringInvoiceCreate() {
           onAddItem={addItem}
           onRemoveItem={removeItem}
           vatRate={defaultRate}
-          showVat={payer}
+          vatMode={invoiceVatMode(user, items, defaultRate, payer)}
           subtotal={subtotal}
           vatAmount={vatAmount}
           total={total}

@@ -24,6 +24,8 @@ vi.mock('../context/ThemeContext', () => ({
 
 const mockLogout = vi.fn();
 const mockUpdateProfile = vi.fn();
+let vatPayer = true;
+let vatFilingStatus: string | null = null;
 vi.mock('../context/AuthContext', () => ({
   useAuth: () => ({
     user: {
@@ -31,7 +33,8 @@ vi.mock('../context/AuthContext', () => ({
       name: 'Jan Dvořák',
       email: 'jan@dvorak.cz',
       companyName: 'Dvořák s.r.o.',
-      vatPayer: true,
+      vatPayer,
+      vatFilingStatus,
       hasLogo: false,
       language: 'cs',
     },
@@ -87,9 +90,38 @@ const defaultSettings = {
   aiModel: null
 };
 
+beforeEach(() => {
+  vi.clearAllMocks();
+  vatPayer = true;
+  vatFilingStatus = null;
+});
+
 describe('Settings Component', () => {
-  beforeEach(() => {
-    vi.clearAllMocks();
+  it('hides the VAT rate for nonpayers and preserves it when changing payment terms', async () => {
+    vatPayer = false;
+    mockGet.mockResolvedValue({ ...defaultSettings, defaultVatRate: 12 });
+    renderAt('/settings');
+    const index = within(await screen.findByTestId('settings-index'));
+    expect(index.getByText('14 dní')).toBeVisible();
+    expect(index.queryAllByText(/DPH|%/)).toHaveLength(0);
+    fireEvent.click(index.getByRole('link', { name: /Výchozí hodnoty faktur/ }));
+    fireEvent.change(await screen.findByLabelText('Výchozí splatnost (dny)'), { target: { value: '30' } });
+    expect(getVatSelect()).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: /uložit nastavení/i }));
+    await waitFor(() => expect(mockPut).toHaveBeenCalledWith('/settings', expect.objectContaining({
+      defaultVatRate: 12, defaultPaymentTerms: 30,
+    })));
+  });
+
+  it.each(['payer', 'identified'])('preserves VAT export options for a %s registration', async status => {
+    vatPayer = false;
+    vatFilingStatus = status;
+    mockGet.mockResolvedValue(defaultSettings);
+    renderAt('/settings/invoicing');
+    await screen.findByLabelText('Výchozí splatnost (dny)');
+    expect(!!getVatSelect()).toBe(status === 'payer');
+    fireEvent.click(screen.getByRole('link', { name: 'Export pro účetní' }));
+    expect(await screen.findByLabelText('Vybrat doklady podle')).toBeVisible();
   });
 
   it('offers only deployment-approved AI destinations and flags an old custom selection', async () => {

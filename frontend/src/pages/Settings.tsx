@@ -14,6 +14,7 @@ import { SettingsGroup, SettingsRow, SettingsBackHeader, StatusValue, RowToggle 
 import { useTheme } from '../context/ThemeContext';
 import { useAuth } from '../context/AuthContext';
 import { getInitials } from '../utils/format';
+import { hasPayerRegistration, showVatFeatures } from '../utils/invoiceVat';
 
 interface Settings {
   smtpHost: string | null;
@@ -117,6 +118,7 @@ export default function Settings() {
   const { t } = useTranslation('settings');
   const { theme, setTheme } = useTheme();
   const { user, updateProfile, logout } = useAuth();
+  const showVatRate = hasPayerRegistration(user);
   const { section: slug } = useParams();
   const [settings, setSettings] = useState<Settings | null>(null);
   const [loading, setLoading] = useState(true);
@@ -125,6 +127,7 @@ export default function Settings() {
   const [showPasswords, setShowPasswords] = useState({ smtp: false, imap: false, ai: false });
 
   const [formData, setFormData] = useState<FormState>(EMPTY_FORM);
+  const paymentTerms = t('index.status.paymentTerms', { count: Number(formData.defaultPaymentTerms) });
   // Last saved state — the save bar only appears once formData drifts from it
   const [savedForm, setSavedForm] = useState<FormState>(EMPTY_FORM);
 
@@ -302,7 +305,7 @@ export default function Settings() {
               icon={Building}
               tint="success"
               label={t('index.rows.companyDetails')}
-              value={user?.vatPayer ? t('index.status.vatPayer') : t('index.status.nonVatPayer')}
+              value={user?.vatPayer && t('index.status.vatPayer')}
               to="/profile/company"
             />
             <SettingsRow
@@ -330,11 +333,9 @@ export default function Settings() {
               icon={FileText}
               tint="accent"
               label={t('index.rows.invoiceDefaults')}
-              value={t('index.status.invoiceDefaults', {
-                vat: formData.defaultVatRate,
-                days: formData.defaultPaymentTerms,
-                count: Number(formData.defaultPaymentTerms),
-              })}
+              value={showVatRate
+                ? t('index.status.invoiceDefaults', { vat: formData.defaultVatRate, paymentTerms })
+                : paymentTerms}
               to="/settings/invoicing"
             />
             <SettingsRow icon={Download} tint="accent" label={t('invoices:export.title')} to="/settings/exports" />
@@ -440,28 +441,32 @@ export default function Settings() {
               <p className="lg:mt-1 text-[13px] text-text-muted">{t(activeSection.descriptionKey)}</p>
             </div>
 
-            {section === 'exports' && <AccountantExport />}
+            {section === 'exports' && <AccountantExport showVat={showVatFeatures(user)} />}
 
             {section === 'invoiceDefaults' && (
               <div className="card">
                 <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                  {showVatRate && (
+                    <div>
+                      <label className="label" htmlFor="defaultVatRate">{t('invoiceDefaults.vatRate')}</label>
+                      <select
+                        id="defaultVatRate"
+                        name="defaultVatRate"
+                        value={formData.defaultVatRate}
+                        onChange={handleChange}
+                        className="input"
+                      >
+                        <option value={0}>0%</option>
+                        <option value={12}>12%</option>
+                        <option value={21}>21%</option>
+                      </select>
+                      <p className="text-xs text-text-faint mt-1">{t('invoiceDefaults.vatRateHelp')}</p>
+                    </div>
+                  )}
                   <div>
-                    <label className="label">{t('invoiceDefaults.vatRate')}</label>
-                    <select
-                      name="defaultVatRate"
-                      value={formData.defaultVatRate}
-                      onChange={handleChange}
-                      className="input"
-                    >
-                      <option value={0}>0%</option>
-                      <option value={12}>12%</option>
-                      <option value={21}>21%</option>
-                    </select>
-                    <p className="text-xs text-text-faint mt-1">{t('invoiceDefaults.vatRateHelp')}</p>
-                  </div>
-                  <div>
-                    <label className="label">{t('invoiceDefaults.paymentTerms')}</label>
+                    <label className="label" htmlFor="defaultPaymentTerms">{t('invoiceDefaults.paymentTerms')}</label>
                     <input
+                      id="defaultPaymentTerms"
                       type="number"
                       name="defaultPaymentTerms"
                       value={formData.defaultPaymentTerms}
@@ -471,7 +476,7 @@ export default function Settings() {
                     />
                     <p className="text-xs text-text-faint mt-1">{t('invoiceDefaults.paymentTermsHelp')}</p>
                   </div>
-                  <div className="md:col-span-2">
+                  <div className={showVatRate ? 'md:col-span-2' : undefined}>
                     <label className="label">{t('invoiceDefaults.invoiceNumberPrefix')}</label>
                     <input
                       type="text"

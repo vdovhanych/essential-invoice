@@ -1,4 +1,4 @@
-import { showVatNavigation } from '../utils/invoiceVat';
+import { showVatFeatures } from '../utils/invoiceVat';
 import { useState, useEffect, Suspense } from 'react';
 import { Link, Outlet, useLocation } from 'react-router-dom';
 import { useTranslation } from 'react-i18next';
@@ -31,6 +31,7 @@ import {
 
 export default function Layout() {
   const { user, logout } = useAuth();
+  const showVat = showVatFeatures(user);
   const { resolvedTheme, setTheme } = useTheme();
   const { t } = useTranslation('common');
   const location = useLocation();
@@ -86,7 +87,7 @@ export default function Layout() {
 
   const navItems = [
     ...baseNavItems,
-    ...(showVatNavigation(user) ? [{ path: '/vat-filings', icon: FileCheck2, label: t('nav.vat') }] : []),
+    ...(showVat ? [{ path: '/vat-filings', icon: FileCheck2, label: t('nav.vat') }] : []),
     ...(calculatorEnabled ? [{ path: '/calculator', icon: Calculator, label: t('nav.calculator') }] : []),
     { path: '/settings', icon: Settings, label: t('nav.settings') },
   ];
@@ -231,7 +232,7 @@ export default function Layout() {
         </main>
 
         {/* AI Assistant */}
-        <AIAssistant />
+        <AIAssistant showVat={showVat} />
       </div>
 
       {/* ⌘K command palette */}

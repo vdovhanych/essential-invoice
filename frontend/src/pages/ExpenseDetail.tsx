@@ -4,6 +4,8 @@ import { useParams, useNavigate, Link } from 'react-router-dom';
 import { useTranslation } from 'react-i18next';
 import { toast } from 'sonner';
 import { api } from '../utils/api';
+import { useAuth } from '../context/AuthContext';
+import { showVatFeatures } from '../utils/invoiceVat';
 import { formatCurrency, formatDate, getExpenseStatusLabel, getExpenseStatusColor } from '../utils/format';
 import { PageLoader } from '../components/Spinner';
 import { useObjectUrl, toPreviewMimeType, PDF_PREVIEW_PARAMS } from '../hooks/useObjectUrl';
@@ -50,6 +52,8 @@ export default function ExpenseDetail() {
   const { id } = useParams<{ id: string }>();
   const navigate = useNavigate();
   const { t } = useTranslation('expenses');
+  const { user } = useAuth();
+  const showVat = showVatFeatures(user);
   const [expense, setExpense] = useState<Expense | null>(null);
   const [loading, setLoading] = useState(true);
 
@@ -197,19 +201,23 @@ export default function ExpenseDetail() {
             <p className="mt-1 text-[28px] leading-tight font-bold tracking-[-0.02em] text-text tabular-nums">
               {formatCurrency(expense.total, expense.currency)}
             </p>
-            <dl className="mt-4 pt-4 border-t border-hairline space-y-3">
-              <div className="flex justify-between">
-                <dt className="text-[13px] text-text-muted">{t('detail.amount.taxBase')}</dt>
-                <dd className="text-sm font-medium text-text tabular-nums">
-                  {formatCurrency(expense.amount, expense.currency)}
-                </dd>
-              </div>
-              <div className="flex justify-between">
-                <dt className="text-[13px] text-text-muted">{t('detail.amount.vat', { rate: expense.vatRate })}</dt>
-                <dd className="text-sm font-medium text-text tabular-nums">
-                  {formatCurrency(expense.vatAmount, expense.currency)}
-                </dd>
-              </div>
+            {(showVat || expense.description) && <dl className="mt-4 pt-4 border-t border-hairline space-y-3">
+              {showVat && (
+                <>
+                  <div className="flex justify-between">
+                    <dt className="text-[13px] text-text-muted">{t('detail.amount.taxBase')}</dt>
+                    <dd className="text-sm font-medium text-text tabular-nums">
+                      {formatCurrency(expense.amount, expense.currency)}
+                    </dd>
+                  </div>
+                  <div className="flex justify-between">
+                    <dt className="text-[13px] text-text-muted">{t('detail.amount.vat', { rate: expense.vatRate })}</dt>
+                    <dd className="text-sm font-medium text-text tabular-nums">
+                      {formatCurrency(expense.vatAmount, expense.currency)}
+                    </dd>
+                  </div>
+                </>
+              )}
               {expense.description && (
                 <div className="flex justify-between gap-4">
                   <dt className="text-[13px] text-text-muted shrink-0">{t('detail.description.title')}</dt>
@@ -218,7 +226,7 @@ export default function ExpenseDetail() {
                   </dd>
                 </div>
               )}
-            </dl>
+            </dl>}
           </div>
 
           {/* Supplier */}

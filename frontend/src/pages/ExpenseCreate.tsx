@@ -1,5 +1,5 @@
 import ExpenseDeduction, { readExpenseReview } from '../components/ExpenseDeduction';
-import { pragueDate } from '../utils/invoiceVat';
+import { pragueDate, showVatFeatures } from '../utils/invoiceVat';
 import { roundMoney } from '../utils/money';
 import ExpenseVatEditor, { type ExpenseTaxBucket } from '../components/ExpenseVatEditor';
 import { useState, useEffect, useRef } from 'react';
@@ -36,6 +36,7 @@ export default function ExpenseCreate() {
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
   const { user } = useAuth();
+  const showVat = showVatFeatures(user);
   const canReview = !!user?.vatFilingEffectiveFrom && (user.vatFilingStatus === 'payer' || user.vatFilingStatus === 'identified');
   const [suggestion, setSuggestion] = useState<VatSuggestion | null>(null);
   const [checkAmounts, setCheckAmounts] = useState(false);
@@ -54,7 +55,7 @@ export default function ExpenseCreate() {
     dueDate: pragueDate(14),
     currency: 'CZK',
     amount: '' as unknown as number,
-    vatRate: 21,
+    vatRate: showVat ? 21 : 0,
     description: '',
     notes: '',
   });
@@ -243,6 +244,9 @@ export default function ExpenseCreate() {
   const buckets = vatBreakdown ?? [{
     rate: Number(formData.vatRate), base: Number(formData.amount) || 0, tax: calculateVatAmount(),
   }];
+  // Only a single untaxed amount can be edited directly as a total. A supplier's
+  // recorded tax and rounding must survive unrelated edits and later registration.
+  const calculatedGross = !showVat && (buckets.length > 1 || buckets.some(b => b.rate !== 0 || b.tax !== 0));
 
   async function handleSubmit(e: React.FormEvent<HTMLFormElement>) {
     e.preventDefault();
@@ -482,47 +486,58 @@ export default function ExpenseCreate() {
         {/* Amount */}
         <div className="card">
           <h2 className="text-[15px] font-semibold text-text mb-4">{t('create.amount.title')}</h2>
-          <div className="grid grid-cols-2 gap-3">
+          <div className={showVat ? 'grid grid-cols-2 gap-3' : undefined}>
             <div>
-              <label htmlFor="amount" className="label">{t('create.amount.taxBase')}</label>
+              <label htmlFor="amount" className="label">{t(showVat ? 'create.amount.taxBase' : 'create.amount.gross')}</label>
               <input
                 type="number"
                 id="amount"
-                name="amount" disabled={(vatBreakdown?.length || 0) > 1}
-                value={formData.amount}
+                name="amount" disabled={showVat && buckets.length > 1}
+                readOnly={calculatedGross}
+                aria-describedby={calculatedGross ? 'calculated-gross' : undefined}
+                value={calculatedGross ? roundMoney(calculateTotal()) : formData.amount}
                 onChange={handleChange}
-                className="input"
+                className="input tabular-nums"
                 min="0.01"
                 step="0.01"
                 required
               />
+              {calculatedGross && <p id="calculated-gross" className="mt-1 text-xs text-text-secondary">
+                {t('create.amount.calculated')}
+              </p>}
             </div>
-            <div>
-              <label htmlFor="vatRate" className="label">{t('create.amount.vatRate')}</label>
-              <select
-                id="vatRate"
-                name="vatRate" disabled={(vatBreakdown?.length || 0) > 1}
-                value={formData.vatRate}
-                onChange={handleChange}
-                className="input"
-              >
-                <option value="0">0%</option>
-                <option value="12">12%</option>
-                <option value="21">21%</option>
-              </select>
-            </div>
+            {showVat && (
+              <div>
+                <label htmlFor="vatRate" className="label">{t('create.amount.vatRate')}</label>
+                <select
+                  id="vatRate"
+                  name="vatRate" disabled={buckets.length > 1}
+                  value={formData.vatRate}
+                  onChange={handleChange}
+                  className="input"
+                >
+                  <option value="0">0%</option>
+                  <option value="12">12%</option>
+                  <option value="21">21%</option>
+                </select>
+              </div>
+            )}
           </div>
 
-          {checkAmounts && <p role="alert" className="mt-3 text-sm text-danger">{tVat('ai.amounts')}</p>}
-          <details className="mt-4" open={(vatBreakdown?.length || 0) > 1 || undefined}>
-            <summary className="cursor-pointer text-sm text-accent py-2">{tVat('editBreakdown')}</summary>
+          {checkAmounts && <p role="alert" className="mt-3 text-sm text-danger">
+            {showVat ? tVat('ai.amounts') : t('create.amount.check')}
+          </p>}
+          <details className="mt-4" open={(showVat && buckets.length > 1) || undefined}>
+            <summary className="cursor-pointer text-sm text-accent py-3">
+              {showVat ? tVat('editBreakdown') : t('create.amount.breakdown')}
+            </summary>
             <ExpenseVatEditor
               buckets={buckets}
               onChange={handleVatBreakdownChange}
             />
           </details>
 
-          <div className="mt-4 pt-4 border-t border-hairline">
+          {showVat && <div className="mt-4 pt-4 border-t border-hairline">
             <div className="flex flex-col items-end space-y-2">
               <div className="flex justify-between w-full max-w-xs">
                 <span className="text-[13px] text-text-muted">{t('create.amount.taxBaseLabel')}</span>
@@ -537,10 +552,10 @@ export default function ExpenseCreate() {
                 <span className="text-xl font-bold text-accent tabular-nums">{formatCurrencyLocal(calculateTotal())}</span>
               </div>
             </div>
-          </div>
+          </div>}
         </div>
 
-        {(!isEdit || suggestion) && (
+        {showVat && (!isEdit || suggestion) && (
           <ExpenseDeduction key={extraction} issueDate={formData.issueDate} currency={formData.currency}
             receivedDate={formData.receivedDate ?? formData.issueDate}
             supplierId={formData.clientId} supplierDic={clients.find(c => c.id === formData.clientId)?.dic}

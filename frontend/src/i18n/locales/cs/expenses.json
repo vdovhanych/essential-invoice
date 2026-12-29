@@ -45,6 +45,10 @@
     },
     "amount": {
       "title": "Částka",
+      "gross": "Celková částka na dokladu *",
+      "breakdown": "Rozpis částky podle dokladu",
+      "calculated": "Celkovou částku upravíte v rozpisu níže.",
+      "check": "Částku se nepodařilo ověřit. Zkontrolujte celkovou částku a měnu podle dokladu.",
       "taxBase": "Základ daně *",
       "vatRate": "Sazba DPH",
       "taxBaseLabel": "Základ daně:",

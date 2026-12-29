@@ -4,11 +4,9 @@ import { MemoryRouter, Routes, Route, useLocation } from 'react-router-dom';
 import { toast } from 'sonner';
 import ExpenseCreate from './ExpenseCreate';
 
-const mocks = vi.hoisted(() => ({ get: vi.fn(), put: vi.fn(), post: vi.fn(), extract: vi.fn() }));
+const mocks = vi.hoisted(() => ({ get: vi.fn(), put: vi.fn(), post: vi.fn(), extract: vi.fn(), useAuth: vi.fn() }));
 vi.mock('../utils/api', () => ({ api: { get: mocks.get, put: mocks.put, post: mocks.post } }));
-vi.mock('../context/AuthContext', () => ({ useAuth: () => ({ user: {
-  vatPayer: true, vatFilingStatus: 'payer', vatFilingEffectiveFrom: '2026-01-15', vatFilingFrequency: 'monthly',
-} }) }));
+vi.mock('../context/AuthContext', () => ({ useAuth: mocks.useAuth }));
 vi.mock('../context/AIContext', () => ({ useAI: () => ({ aiStatus: { available: true }, extractExpense: mocks.extract }) }));
 vi.mock('react-i18next', () => ({ useTranslation: () => ({ t: (key: string) => key, i18n: { language: 'en' } }) }));
 vi.mock('sonner', () => ({ toast: { success: vi.fn(), error: vi.fn() } }));
@@ -17,6 +15,9 @@ const singleBucket = [{ rate: 21, base: 100, tax: 20.99 }];
 const mixedBuckets = [...singleBucket, { rate: 12, base: 50, tax: 6 }];
 beforeEach(() => {
   vi.clearAllMocks();
+  mocks.useAuth.mockReturnValue({ user: {
+    vatPayer: true, vatFilingStatus: 'payer', vatFilingEffectiveFrom: '2026-01-15', vatFilingFrequency: 'monthly',
+  } });
   mocks.put.mockResolvedValue({});
   mocks.post.mockResolvedValue({});
 });
@@ -42,7 +43,7 @@ async function setup(overrides = {}, isEdit = true) {
       <Route path="/expenses" element={<div>Saved</div>} />
     </Routes>
   </MemoryRouter>);
-  await screen.findByLabelText('create.amount.taxBase');
+  await screen.findByLabelText(/^create\.amount\.(taxBase|gross)$/);
   return view;
 }
 
@@ -115,6 +116,52 @@ it('creates an expense with the rate edited in its breakdown', async () => {
 function change(label: string, value: string) {
   fireEvent.change(screen.getByLabelText(label), { target: { value } });
 }
+
+it('saves the entered total for a nonpayer without adding VAT or requesting a deduction', async () => {
+  mocks.useAuth.mockReturnValue({ user: { vatPayer: false } });
+  const view = await setup({}, false);
+  expect(screen.queryByLabelText('create.amount.vatRate')).not.toBeInTheDocument();
+  expect(screen.queryByLabelText('fields.deduction')).not.toBeInTheDocument();
+  expect(screen.getByLabelText('rate 1')).not.toBeVisible();
+  change('create.amount.gross', '121.50');
+  const payload = await submit(view, false);
+  expect(payload).toMatchObject({
+    amount: 121.5, vatRate: 0, vatBreakdown: [{ rate: 0, base: 121.5, tax: 0 }],
+  });
+  expect(payload).not.toHaveProperty('vatReview');
+});
+
+it('lets a nonpayer record supplier amounts before registration without losing rounding on collapse', async () => {
+  mocks.useAuth.mockReturnValue({ user: { vatPayer: false, vatFilingStatus: 'nonpayer' } });
+  const view = await setup({}, false);
+  fireEvent.click(screen.getByText('create.amount.breakdown'));
+  expect(screen.getByLabelText('rate 1')).toBeVisible();
+  change('rate 1', '21');
+  change('base 1', '100');
+  change('tax 1', '20.99');
+  fireEvent.click(screen.getByText('create.amount.breakdown'));
+  expect(screen.getByLabelText('create.amount.gross')).toHaveValue(120.99);
+  expect(screen.getByLabelText('create.amount.gross')).toHaveAttribute('readonly');
+  expect(await submit(view, false)).toMatchObject({ amount: 100, vatRate: 21, vatBreakdown: singleBucket });
+});
+
+it('preserves stored mixed rates when a nonpayer edits a description', async () => {
+  mocks.useAuth.mockReturnValue({ user: { vatPayer: false } });
+  const view = await setup({ amount: 150, vatBreakdown: mixedBuckets, vatAmount: 26.99 });
+  expect(screen.getByLabelText('create.amount.gross')).toHaveValue(176.99);
+  expect(screen.getByLabelText('rate 1')).not.toBeVisible();
+  fireEvent.change(screen.getByPlaceholderText('create.description.placeholder'), { target: { value: 'New' } });
+  expect(await submit(view)).toMatchObject({ description: 'New', amount: 150, vatBreakdown: mixedBuckets });
+});
+
+it.each(['payer', 'identified'])('keeps supplier VAT entry for a scheduled %s', async vatFilingStatus => {
+  mocks.useAuth.mockReturnValue({ user: {
+    vatPayer: false, vatFilingStatus, vatFilingEffectiveFrom: '2027-01-01', vatFilingFrequency: 'monthly',
+  } });
+  await setup({}, false);
+  expect(screen.getByLabelText('create.amount.vatRate')).toHaveValue('21');
+  expect(screen.getByLabelText('create.amount.taxBase')).toBeVisible();
+});
 
 it('keeps new expenses unreviewed by default and discards a deferred claim', async () => {
   const view = await setup({}, false);
@@ -216,12 +263,25 @@ async function extractInvoice(overrides = {}) {
   const file = new File(['test'], 'invoice.pdf', { type: 'application/pdf' });
   fireEvent.change(view.container.querySelector('input[type=file]')!, { target: { files: [file] } });
   fireEvent.click(await screen.findByRole('button', { name: 'create.attachment.aiExtract' }));
-  await screen.findByText('ai.title');
+  await waitFor(() => expect(toast.success).toHaveBeenCalled());
   return view;
 }
 
+it('shows a nonpayer the extracted total while saving the recorded supplier amounts', async () => {
+  mocks.useAuth.mockReturnValue({ user: { vatPayer: false } });
+  const view = await extractInvoice();
+  expect(screen.queryByText('ai.title')).not.toBeInTheDocument();
+  expect(screen.queryByLabelText('fields.deduction')).not.toBeInTheDocument();
+  expect(screen.getByLabelText('create.amount.gross')).toHaveValue(176.99);
+  expect(screen.getByLabelText('create.amount.gross')).toHaveAttribute('readonly');
+  const payload = await submit(view, false);
+  expect(payload).toMatchObject({ amount: 150, vatBreakdown: mixedBuckets, receivedDate: '2026-08-03' });
+  expect(payload).not.toHaveProperty('vatReview');
+});
+
 it('prefills a mixed-rate VAT proposal, requires a decision and revokes confirmation on edit', async () => {
   const view = await extractInvoice();
+  expect(screen.getByText('ai.title')).toBeVisible();
   expect(screen.getByLabelText('fields.deduction')).toHaveValue('pending');
   expect(screen.getByLabelText('fields.taxPoint')).toHaveValue('2026-07-31');
   expect(screen.getByLabelText('fields.receivedDate')).toHaveValue('2026-08-03');

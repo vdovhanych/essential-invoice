@@ -110,7 +110,6 @@
     },
     "status": {
       "vatPayer": "Plátce DPH",
-      "nonVatPayer": "Neplátce DPH",
       "tier": "{{tier}}. pásmo",
       "set": "Nastaveno",
       "none": "Žádné",
@@ -119,9 +118,10 @@
       "notSetUp": "Nenastaveno",
       "off": "Vypnuto",
       "on": "Zapnuto",
-      "invoiceDefaults_one": "{{vat}} % · {{days}} den",
-      "invoiceDefaults_few": "{{vat}} % · {{days}} dny",
-      "invoiceDefaults_other": "{{vat}} % · {{days}} dní"
+      "invoiceDefaults": "{{vat}} % · {{paymentTerms}}",
+      "paymentTerms_one": "{{count}} den",
+      "paymentTerms_few": "{{count}} dny",
+      "paymentTerms_other": "{{count}} dní"
     }
   },
   "appearance": {

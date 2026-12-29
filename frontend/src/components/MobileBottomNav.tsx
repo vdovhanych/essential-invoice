@@ -1,4 +1,4 @@
-import { showVatNavigation } from '../utils/invoiceVat';
+import { showVatFeatures } from '../utils/invoiceVat';
 import { useRef, useState } from 'react';
 import { Link, useLocation } from 'react-router-dom';
 import { useTranslation } from 'react-i18next';
@@ -101,7 +101,7 @@ export default function MobileBottomNav({ calculatorEnabled }: MobileBottomNavPr
   const moreItems = [
     { path: '/expenses', icon: Receipt, label: t('nav.expenses') },
     { path: '/payments', icon: CreditCard, label: t('nav.payments') },
-    ...(showVatNavigation(user) ? [{ path: '/vat-filings', icon: FileCheck2, label: t('nav.vat') }] : []),
+    ...(showVatFeatures(user) ? [{ path: '/vat-filings', icon: FileCheck2, label: t('nav.vat') }] : []),
     ...(calculatorEnabled ? [{ path: '/calculator', icon: Calculator, label: t('nav.calculator') }] : []),
     // No Profile entry — the settings index is the single way into it on mobile
     { path: '/settings', icon: Settings, label: t('nav.settings') },

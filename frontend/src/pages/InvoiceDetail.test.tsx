@@ -91,6 +91,19 @@ describe('InvoiceDetail', () => {
 
   afterEach(() => vi.useRealTimers());
 
+  it('hides zero VAT labels and summaries on untaxed invoices for nonpayers', async () => {
+    renderPage({ ...baseInvoice, vatRate: 0, vatAmount: 0, total: baseInvoice.subtotal });
+    expect(await screen.findByText('Konzultace')).toBeInTheDocument();
+    expect(screen.queryByText(/DPH|Základ daně/)).not.toBeInTheDocument();
+    expect(screen.queryByLabelText('Rozpis DPH')).not.toBeInTheDocument();
+  });
+
+  it('retains the recorded VAT on both mobile and desktop after a registration change', async () => {
+    renderPage(baseInvoice);
+    expect(await screen.findAllByLabelText('Rozpis DPH')).toHaveLength(2);
+    expect(screen.getAllByText(/DPH 21 %/)).toHaveLength(3);
+  });
+
   it.each([['desktop', 0], ['mobile', 1]] as const)('downloads the selected format from the %s menu', async (_layout, index) => {
     renderPage(baseInvoice);
     const trigger = (await screen.findAllByRole('button', { name: 'Stáhnout' }))[index];

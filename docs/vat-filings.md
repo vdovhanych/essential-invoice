@@ -2,6 +2,12 @@
 
 The VAT filing workspace at `/vat-filings` prepares XML for manual import, checking and submission in MOJE daně / EPO. An export is never a submission. This is a bounded implementation for Czech individual freelancers, with explicit transaction review, local XSD validation and fixed snapshots of the source data and XML.
 
+## Before registration
+
+Without a payer or identified-person registration, enter the full purchase amount on the expense. The app records zero VAT unless you enter a supplier breakdown or import one from an attachment. Expand **Amount breakdown from the receipt** to record the original bases and taxes. If an earlier expense has only the total, edit the original expense to add the supplier amounts before reviewing it in **VAT → Documents**. Check that the total still matches the receipt.
+
+Saving a future payer registration makes the VAT workspace available immediately. New invoices still use the status on their tax-point date. Switching to nonpayer status hides Overview and Documents. You can still open saved versions from the registration page if you have any.
+
 ## How to use
 
 1. Open **VAT** (**DPH** in Czech) in the sidebar or **More → VAT** on mobile. This entry appears for payers (including future registrations) and identified persons. The accountant ZIP is available to everyone under **Settings → Accountant export**. To configure registration for the first time, including identified-person status, use **Profile → Company details → VAT registration and identified person settings**. Taxpayer setup and saved history remain accessible directly at `/vat-filings`.

@@ -10,7 +10,7 @@ interface InvoiceItemsEditorProps {
   onAddItem: () => void;
   onRemoveItem: (index: number) => void;
   vatRate: number | string;
-  showVat?: boolean;
+  vatMode: 'visible' | 'optional' | 'hidden';
   subtotal: number;
   vatAmount: number;
   total: number;
@@ -109,7 +109,7 @@ export default function InvoiceItemsEditor({
   onAddItem,
   onRemoveItem,
   vatRate,
-  showVat = true,
+  vatMode,
   subtotal,
   vatAmount,
   total,
@@ -120,8 +120,7 @@ export default function InvoiceItemsEditor({
   const { t } = useTranslation('invoices', { keyPrefix });
   const { t: taxText } = useTranslation('invoices');
   const [vatRequested, setVatRequested] = useState(false);
-  const vatVisible = showVat || vatRequested || items.some(item =>
-    (item.vatTreatment && item.vatTreatment !== 'standard') || Number(item.vatRate ?? vatRate) > 0);
+  const vatVisible = vatMode === 'visible' || vatRequested;
   const desktopColumns = vatVisible
     ? '@[700px]:grid-cols-[minmax(0,2fr)_minmax(0,0.7fr)_minmax(0,0.6fr)_minmax(0,1fr)_minmax(0,1.25fr)_minmax(0,1fr)_28px]'
     : '@[700px]:grid-cols-[minmax(0,2.4fr)_minmax(0,0.8fr)_minmax(0,0.6fr)_minmax(0,1fr)_minmax(0,1fr)_28px]';
@@ -137,7 +136,7 @@ export default function InvoiceItemsEditor({
     <div className="card @container">
       <div className="flex items-center justify-between gap-3 mb-4">
         <h2 className="text-[15px] font-semibold text-text">{t('itemsSection')}</h2>
-        {!vatVisible && <button type="button" className="text-xs text-accent hover:underline py-2" onClick={() => setVatRequested(true)}>
+        {vatMode === 'optional' && !vatRequested && <button type="button" className="text-xs text-accent hover:underline py-2" onClick={() => setVatRequested(true)}>
           {taxText('tax.showControls')}
         </button>}
       </div>
@@ -227,7 +226,11 @@ export default function InvoiceItemsEditor({
               />
             </ItemField>
 
-            {vatVisible && <ItemVat item={item} index={index} defaultRate={Number(vatRate)} onChange={onItemChange} />}
+            {vatVisible && <ItemVat item={item} index={index} defaultRate={Number(vatRate)} onChange={(...args) => {
+              // Keep the editor open while clearing or correcting the last historical rate.
+              setVatRequested(true);
+              onItemChange(...args);
+            }} />}
 
             <div className="order-9 col-span-2 flex items-center justify-between border-t border-hairline pt-2.5 @[700px]:order-0 @[700px]:col-span-1 @[700px]:block @[700px]:border-0 @[700px]:pt-0 @[700px]:text-right">
               <span className={`${columnHeader} @[700px]:hidden`}>{t('itemTotal')}</span>
@@ -265,15 +268,17 @@ export default function InvoiceItemsEditor({
       {showTotals && (
         <div className="mt-6 pt-6 border-t border-hairline">
           <div className="flex flex-col items-end space-y-2">
-            <div className="flex justify-between w-full max-w-xs">
-              <span className="text-[13px] text-text-muted">{t('subtotal')}</span>
-              <span className="text-sm font-medium text-text tabular-nums">{formatCurrency(subtotal)}</span>
-            </div>
-            <div className="flex justify-between w-full max-w-xs items-center">
-              <span className="text-[13px] text-text-muted">{taxText('tax.selector')}</span>
-              <span className="text-sm font-medium text-text tabular-nums">{formatCurrency(vatAmount)}</span>
-            </div>
-            <div className="w-full max-w-xs"><CollapsibleVatBreakdown items={items} defaultRate={Number(vatRate)} formatCurrency={formatCurrency} /></div>
+            {vatMode !== 'hidden' && <>
+              <div className="flex justify-between w-full max-w-xs">
+                <span className="text-[13px] text-text-muted">{t('subtotal')}</span>
+                <span className="text-sm font-medium text-text tabular-nums">{formatCurrency(subtotal)}</span>
+              </div>
+              <div className="flex justify-between w-full max-w-xs items-center">
+                <span className="text-[13px] text-text-muted">{taxText('tax.selector')}</span>
+                <span className="text-sm font-medium text-text tabular-nums">{formatCurrency(vatAmount)}</span>
+              </div>
+              <div className="w-full max-w-xs"><CollapsibleVatBreakdown items={items} defaultRate={Number(vatRate)} formatCurrency={formatCurrency} /></div>
+            </>}
             <div className="flex justify-between w-full max-w-xs items-baseline">
               <span className="text-sm font-semibold text-text">{t('total')}</span>
               <span className="text-xl font-bold text-accent tabular-nums">{formatCurrency(total)}</span>

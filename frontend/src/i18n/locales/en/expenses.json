@@ -45,6 +45,10 @@
     },
     "amount": {
       "title": "Amount",
+      "gross": "Receipt total *",
+      "breakdown": "Amount breakdown from the receipt",
+      "calculated": "Edit the breakdown below to change the total.",
+      "check": "The amount could not be verified. Check the total and currency against the receipt.",
       "taxBase": "Tax base *",
       "vatRate": "VAT rate",
       "taxBaseLabel": "Tax base:",

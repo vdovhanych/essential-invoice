@@ -110,7 +110,6 @@
     },
     "status": {
       "vatPayer": "VAT payer",
-      "nonVatPayer": "Not a VAT payer",
       "tier": "Tier {{tier}}",
       "set": "Set",
       "none": "None",
@@ -119,8 +118,9 @@
       "notSetUp": "Not set up",
       "off": "Off",
       "on": "On",
-      "invoiceDefaults_one": "{{vat}}% · {{days}} day",
-      "invoiceDefaults_other": "{{vat}}% · {{days}} days"
+      "invoiceDefaults": "{{vat}}% · {{paymentTerms}}",
+      "paymentTerms_one": "{{count}} day",
+      "paymentTerms_other": "{{count}} days"
     }
   },
   "appearance": {
