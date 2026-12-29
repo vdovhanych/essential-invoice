@@ -1,3 +1,4 @@
+import VatPlacement from '../components/VatPlacement';
 import InvoiceDownloadMenu from '../components/InvoiceDownloadMenu';
 import VatBreakdown, { LineVatLabel } from '../components/VatBreakdown';
 import type { LineItem } from '../hooks/useLineItems';
@@ -458,6 +459,8 @@ export default function InvoiceDetail() {
               </div>
             </div>
           </div>
+
+          <VatPlacement key={invoice.id + invoice.status} direction="issued" id={invoice.id} />
 
           {/* Notes */}
           {invoice.notes && (

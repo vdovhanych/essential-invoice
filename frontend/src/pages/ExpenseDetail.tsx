@@ -1,3 +1,4 @@
+import VatPlacement from '../components/VatPlacement';
 import { useState, useEffect } from 'react';
 import { useParams, useNavigate, Link } from 'react-router-dom';
 import { useTranslation } from 'react-i18next';
@@ -232,6 +233,8 @@ export default function ExpenseDetail() {
               </div>
             </div>
           )}
+
+          <VatPlacement key={expense.id + expense.status} direction="received" id={expense.id} />
 
           {/* Notes */}
           {expense.notes && (

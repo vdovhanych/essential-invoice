@@ -15,7 +15,11 @@ vi.mock('./components/AIAssistant', () => ({ default: () => null }));
 vi.mock('./utils/api', () => ({
   api: {
     get: async (url: string) => {
-      if (url.includes('/summary?period=')) return {
+      if (url.includes('/period?period=')) return {
+        deadline: '2026-02-25', issues: [], reconciliation: [], rows: {}, statement: [], documents: [], versions: [],
+        forms: [{ type: 'DPHDP3', applicable: true, previousId: 'v1', previousSubmittedOn: '2026-02-01' },
+          { type: 'DPHKH1', applicable: true }, { type: 'DPHSHV', applicable: false }],
+        payment: { versionId: 'v1', submittedOn: '2026-02-01', payable: 395, paid: 0, remaining: 395, entries: [] },
         period: url.split('=')[1], from: '2026-01-01', to: '2026-01-31', outputVat: 500, deduction: 105,
         payable: 395, excess: 0, excludedDocuments: 0, drafts: 0, hasFilingBlockers: false,
       };
@@ -65,9 +69,17 @@ it.each([
   expect(sidebarLink).toHaveAttribute('aria-current', 'page');
   expect(screen.queryByRole('button', { name: 'Stáhnout ZIP' })).not.toBeInTheDocument();
   expect(screen.getByRole('button', { name: 'Přehled' })).toHaveAttribute('aria-current', 'page');
-  const period = screen.getByRole('combobox', { name: 'Období' });
-  fireEvent.change(period, { target: { value: '2026-05' } });
-  fireEvent.click(screen.getByRole('button', { name: 'Kontrola období' }));
+  expect(screen.queryByRole('button', { name: 'Kontrola období' })).not.toBeInTheDocument();
+  expect(screen.getByText('Co mám podat?')).toBeVisible();
+  fireEvent.click(screen.getByRole('button', { name: '2026' }));
+  fireEvent.click(screen.getByRole('radio', { name: 'Květen 2026' }));
+  const control = await screen.findByRole('article', { name: 'Kontrolní hlášení' });
+  const payment = screen.getByRole('region', { name: /Zaplatit DPH/ });
+  fireEvent.click(within(payment).getByRole('button', { name: 'Označit jako zaplacené' }));
+  expect(within(payment).getByLabelText('Datum úhrady')).toBeVisible();
+  expect(within(payment).getByRole('button', { name: 'Potvrdit úhradu' })).toBeVisible();
+  fireEvent.click(within(control).getByRole('button', { name: 'Zkontrolovat' }));
+  expect(within(control).getByRole('button', { name: 'Uložit novou verzi a stáhnout XML' })).toBeVisible();
   expect(await screen.findByRole('radio', { name: 'Květen 2026' })).toBeChecked();
   expect(sidebarLink).toHaveAttribute('aria-current', 'page');
 });

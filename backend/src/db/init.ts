@@ -401,6 +401,12 @@ export async function initializeDatabase() {
       ALTER TABLE vat_filing_versions ADD COLUMN IF NOT EXISTS submitted_on DATE;
       ALTER TABLE vat_filing_versions ADD COLUMN IF NOT EXISTS submission_recorded_at TIMESTAMPTZ;
       ALTER TABLE vat_filing_versions ADD COLUMN IF NOT EXISTS archived_at TIMESTAMPTZ;
+      -- Record only manually confirmed payments. A replacement can add a
+      -- payment for the difference while retaining the original amount.
+      ALTER TABLE vat_filing_versions ADD COLUMN IF NOT EXISTS paid_on DATE;
+      ALTER TABLE vat_filing_versions ADD COLUMN IF NOT EXISTS paid_amount BIGINT
+        CHECK ((paid_on IS NULL AND paid_amount IS NULL) OR
+               (paid_on IS NOT NULL AND paid_amount IS NOT NULL AND paid_amount > 0 AND filing_type = 'DPHDP3'));
       CREATE INDEX IF NOT EXISTS idx_vat_versions_user_period ON vat_filing_versions(user_id, period, created_at);
       CREATE INDEX IF NOT EXISTS idx_vat_versions_submitted ON vat_filing_versions
         (user_id, period, filing_type, submitted_on DESC, submission_recorded_at DESC, id DESC)
