@@ -230,7 +230,7 @@ describe('AI Provider Service', () => {
       expect(body.model).toBe('openai/gpt-5.6-luna:online');
     });
 
-    it('should personalize the system prompt with user tax context', async () => {
+    it.each([true, false])('uses effective flat tax settings for VAT payer %s in the system prompt', async payer => {
       // 1) AI config, 2) user tax fields, 3) revenue aggregates
       mockQuery
         .mockResolvedValueOnce({
@@ -238,7 +238,7 @@ describe('AI Provider Service', () => {
           rowCount: 1, command: 'SELECT', oid: 0, fields: [],
         })
         .mockResolvedValueOnce({
-          rows: [{ vat_payer: true, pausalni_dan_enabled: true, pausalni_dan_tier: 2, pausalni_dan_limit: 1500000 }],
+          rows: [{ vat_payer: payer, pausalni_dan_enabled: true, pausalni_dan_tier: 2, pausalni_dan_limit: 1500000 }],
           rowCount: 1, command: 'SELECT', oid: 0, fields: [],
         })
         .mockResolvedValueOnce({
@@ -257,9 +257,14 @@ describe('AI Provider Service', () => {
 
       const body = JSON.parse((global.fetch as any).mock.calls[0][1].body);
       const systemPrompt = body.messages[0].content;
-      expect(systemPrompt).toContain('VAT payer (plátce DPH): yes');
-      expect(systemPrompt).toContain('tier 2');
-      expect(systemPrompt).toContain('1500000 CZK');
+      expect(systemPrompt).toContain(`VAT payer (plátce DPH): ${payer ? 'yes' : 'no'}`);
+      if (payer) {
+        expect(systemPrompt).toContain('Paušální daň (flat tax regime): no');
+        expect(systemPrompt).not.toContain('tier 2');
+      } else {
+        expect(systemPrompt).toContain('tier 2');
+        expect(systemPrompt).toContain('1500000 CZK');
+      }
       expect(systemPrompt).toContain('Paid revenue this calendar year: 850001 CZK');
       expect(systemPrompt).toContain('Outstanding (sent/overdue) invoices: 120000 CZK');
     });

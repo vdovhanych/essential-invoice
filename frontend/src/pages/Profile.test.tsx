@@ -1,17 +1,20 @@
-import { describe, it, expect, vi, beforeEach } from 'vitest';
+import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { render, screen, fireEvent, within, waitFor } from '@testing-library/react';
 import { MemoryRouter, Route, Routes } from 'react-router-dom';
+import { toast } from 'sonner';
 import Profile from './Profile';
 import { api } from '../utils/api';
 
 const mockUpdateProfile = vi.fn();
 const mockRefreshUser = vi.fn();
 const mockLogout = vi.fn();
-let vatFilingStatus: string | null = null;
+let taxSettings: Record<string, unknown> = {};
+
+vi.mock('sonner', () => ({ toast: { success: vi.fn(), error: vi.fn() } }));
 
 vi.mock('../context/AuthContext', () => ({
   useAuth: () => ({
-    user: { id: '1', name: 'Test', email: 'test@test.com', vatPayer: undefined, vatFilingStatus, pausalniDanEnabled: false },
+    user: { id: '1', name: 'Test', email: 'test@test.com', ...taxSettings },
     token: 'test-token',
     updateProfile: mockUpdateProfile,
     refreshUser: mockRefreshUser,
@@ -48,11 +51,11 @@ function renderAt(path: string) {
 describe('Profile Component', () => {
   beforeEach(() => {
     vi.clearAllMocks();
-    vatFilingStatus = null;
+    taxSettings = {};
   });
 
   it.each(['payer', 'identified'])('manages %s registration in one place but allows company DIČ edits', status => {
-    vatFilingStatus = status;
+    taxSettings = { vatFilingStatus: status };
     renderAt('/profile/company');
     expect(screen.getByLabelText('Jsem plátce DPH')).toBeDisabled();
     expect(document.querySelector('input[name="companyDic"]')).toBeEnabled();
@@ -69,6 +72,78 @@ describe('Profile Component', () => {
 
     expect(screen.getByText('Paušální daň')).toBeInTheDocument();
     expect(screen.getByLabelText('Používám paušální daň')).toBeInTheDocument();
+  });
+
+  describe('VAT and flat-rate tax', () => {
+    beforeEach(() => {
+      vi.useFakeTimers({ toFake: ['Date'] });
+      vi.setSystemTime(new Date('2026-07-01T10:00:00Z'));
+    });
+    afterEach(() => { vi.useRealTimers(); });
+
+    it('warns before saving undated VAT and keeps the selected tier and limit', async () => {
+      taxSettings = { pausalniDanEnabled: true, pausalniDanTier: 2, pausalniDanLimit: 2000000 };
+      renderAt('/profile/company');
+      const vat = screen.getByLabelText('Jsem plátce DPH');
+      fireEvent.click(vat);
+      expect(screen.getByRole('status')).toHaveTextContent(/uložením vypnete sledování/i);
+      expect(screen.getByRole('link', { name: /Nastavení DPH/ })).toHaveAttribute('href', '/vat-filings?section=profile');
+      fireEvent.click(vat);
+      expect(screen.queryByRole('button', { name: /uložit změny/i })).not.toBeInTheDocument();
+      fireEvent.click(vat);
+      fireEvent.click(screen.getByRole('button', { name: /uložit změny/i }));
+      await waitFor(() => expect(screen.queryByRole('status')).not.toBeInTheDocument());
+      expect(mockUpdateProfile).toHaveBeenCalledWith(expect.objectContaining({
+        vatPayer: true, pausalniDanEnabled: false, pausalniDanTier: 2, pausalniDanLimit: 2000000,
+      }));
+    });
+
+    it.each([
+      { vatPayer: true },
+      { vatFilingStatus: 'payer', vatFilingEffectiveFrom: '2025-12-31', pausalniDanEnabled: true },
+      { vatFilingStatus: 'payer', vatFilingEffectiveFrom: '2026-01-01', pausalniDanEnabled: true },
+      { vatFilingStatus: 'payer', vatFilingEffectiveFrom: '2026-07-01', pausalniDanEnabled: false },
+    ])('prevents new or ineligible tracking for an active payer %o', settings => {
+      taxSettings = settings;
+      renderAt('/profile/bank');
+      const tracking = screen.getByLabelText('Používám paušální daň');
+      expect(tracking).toBeDisabled();
+      expect(tracking).not.toBeChecked();
+      expect(tracking).toHaveAccessibleDescription(/Plátce DPH nemůže/);
+      expect(screen.queryByText('Pásmo paušální daně')).not.toBeInTheDocument();
+    });
+
+    it.each([
+      { vatFilingStatus: 'identified', vatFilingEffectiveFrom: '2026-01-01' },
+      { vatFilingStatus: 'payer', vatFilingEffectiveFrom: '2026-07-02' },
+    ])('allows flat-rate tax before VAT starts or for an identified person %o', settings => {
+      taxSettings = settings;
+      renderAt('/profile/bank');
+      fireEvent.click(screen.getByLabelText('Používám paušální daň'));
+      expect(screen.getByText('Pásmo paušální daně')).toBeInTheDocument();
+    });
+
+    it('explains a conflicting VAT registration when saving a stale profile', async () => {
+      mockUpdateProfile.mockRejectedValueOnce(new Error('flat_tax_unavailable_for_vat_payer'));
+      renderAt('/profile/bank');
+      fireEvent.click(screen.getByLabelText('Používám paušální daň'));
+      fireEvent.click(screen.getByRole('button', { name: /uložit změny/i }));
+      await waitFor(() => expect(toast.error).toHaveBeenCalledWith(expect.stringMatching(/obnovte stránku/i)));
+      expect(screen.getByRole('button', { name: /uložit změny/i })).toBeEnabled();
+    });
+
+    it('lets a mid-year payer keep tracking through December or turn it off permanently', async () => {
+      taxSettings = { vatFilingStatus: 'payer', vatFilingEffectiveFrom: '2026-07-01', pausalniDanEnabled: true };
+      renderAt('/profile/bank');
+      const tracking = screen.getByLabelText('Používám paušální daň');
+      expect(tracking).toBeChecked();
+      expect(tracking).toHaveAccessibleDescription(/do 31. prosince/);
+      fireEvent.click(tracking);
+      expect(tracking).toBeEnabled();
+      fireEvent.click(screen.getByRole('button', { name: /uložit změny/i }));
+      await waitFor(() => expect(tracking).toBeDisabled());
+      expect(mockUpdateProfile).toHaveBeenCalledWith(expect.objectContaining({ pausalniDanEnabled: false }));
+    });
   });
 
   it('vatPayer defaults to false for user with undefined vatPayer', () => {

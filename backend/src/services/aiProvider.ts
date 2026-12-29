@@ -1,6 +1,6 @@
 import { expensePrompt, parseExpenseExtraction, type ExtractedExpense } from './expenseExtraction';
 export type { ExtractedExpense } from './expenseExtraction';
-import { vatStatusOn } from '../utils/vatStatus';
+import { flatTaxEnabled, todayInPrague, vatStatusOn } from '../utils/vatStatus';
 import { DEFAULT_AI_API_URL, resolveAIBaseUrl } from '../utils/aiDestinations';
 export { DEFAULT_AI_API_URL } from '../utils/aiDestinations';
 import { query } from '../db/init';
@@ -161,17 +161,19 @@ async function getUserTaxContext(userId: string): Promise<string | null> {
     );
     const revenue = revenueResult.rows[0] ?? {};
 
-    const pausalniDan = user.pausalni_dan_enabled
-      ? `yes (tier ${user.pausalni_dan_tier ?? 'unknown'}, annual revenue limit ${user.pausalni_dan_limit ?? 'unknown'} CZK)`
+    const today = todayInPrague();
+    const payer = vatStatusOn(user, user.vat_payer, today) === 'payer';
+    const pausalniDan = flatTaxEnabled(user, today)
+      ? `yes (${payer ? 'mid-year VAT transition through year end, ' : ''}tier ${user.pausalni_dan_tier ?? 'unknown'}, annual revenue limit ${user.pausalni_dan_limit ?? 'unknown'} CZK)`
       : 'no';
 
     return [
       "Context about this user's situation (already converted to CZK where needed; use it to personalize the answer, but do not repeat it back unless relevant):",
-      `- VAT payer (plátce DPH): ${vatStatusOn(user, user.vat_payer) === 'payer' ? 'yes' : 'no'}`,
+      `- VAT payer (plátce DPH): ${payer ? 'yes' : 'no'}`,
       `- Paušální daň (flat tax regime): ${pausalniDan}`,
       `- Paid revenue this calendar year: ${Math.round(parseFloat(revenue.revenue_ytd ?? '0'))} CZK`,
       `- Outstanding (sent/overdue) invoices: ${Math.round(parseFloat(revenue.outstanding ?? '0'))} CZK`,
-      `- Today's date: ${new Date().toISOString().split('T')[0]}`,
+      `- Today's date: ${today}`,
     ].join('\n');
   } catch (error) {
     console.error('Error building user tax context:', error);

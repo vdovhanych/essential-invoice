@@ -423,6 +423,9 @@ export default function InvoiceCreate() {
                           amount: formatCurrencyLocale(tierImpact.projected, 'CZK'),
                           pct: tierImpact.pct,
                         })}
+                    {(payer || user?.vatPayer) && (
+                      <span className="block mt-1 text-text-muted">{t('dashboard:pausalniDan.grossEstimate')}</span>
+                    )}
                   </span>
                 </div>
               )}

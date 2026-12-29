@@ -21,7 +21,7 @@
     "statusAll": "Vše",
     "noReceiptChip": "Bez dokladu",
     "receiptMissing": "Chybí doklad",
-    "flatRateBanner": "Platíte paušální daň, takže náklady nesnižují vaši daň. Evidují se zde pro vlastní přehled a pro účetního.",
+    "flatRateBanner": "Limit paušální daně sledujeme podle příjmů. Náklady do něj nezapočítáváme.",
     "hideBanner": "Skrýt",
     "shownOf": "Zobrazeno {{shown}} z {{total}}",
     "noMatch": "Žádné náklady neodpovídají filtrům",
@@ -90,7 +90,7 @@
     "toast": {
       "saveFailed": "Nepodařilo se uložit náklad"
     },
-    "flatRateNote": "Paušální daň — náklad nezmění vaši daň. Uloženo pro vaši evidenci."
+    "flatRateNote": "Tento náklad neovlivní sledovaný limit příjmů pro paušální daň."
   },
   "detail": {
     "title": "Náklad {{number}}",

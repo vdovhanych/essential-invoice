@@ -107,6 +107,7 @@ describe('Dashboard', () => {
     await screen.findByText(/255\s?000/);
     // 842 300 over 8 months → ~1 263 450 projected, inside the 1 500 000 limit
     expect(screen.getByText(/v pásmu 1/)).toBeInTheDocument();
+    expect(screen.getByText(/Orientační výpočet zahrnuje i DPH/)).toBeVisible();
     expect(screen.getByText(/657\s?700.*rezerva|rezerva/)).toBeInTheDocument();
     expect(screen.getByTestId('pace-marker').className).toContain('bg-text-faint');
   });

@@ -21,6 +21,13 @@ export function payerAtTaxPoint(user: Registration | null, taxPoint: string) {
   return user.vatFilingStatus === 'payer' && taxPoint >= user.vatFilingEffectiveFrom;
 }
 
+// A mid-year VAT registration can preserve existing flat-tax tracking until year end.
+export function flatTaxAvailability(user: Registration | null | undefined, today = pragueDate()) {
+  if (!payerAtTaxPoint(user ?? null, today)) return 'available';
+  const start = user?.vatFilingStatus === 'payer' && user.vatFilingEffectiveFrom;
+  return start && start > `${today.slice(0, 4)}-01-01` ? 'transition' : 'blocked';
+}
+
 // Keep recorded tax and special treatments visible even after a registration change.
 export function invoiceVatMode(user: Registration | null, items: LineItem[], defaultRate: number, payer = user?.vatPayer) {
   if (payer || items.some(item =>
@@ -37,7 +44,7 @@ export function pragueDate(daysAhead = 0) {
 }
 
 export function needsVatReview(user: Registration | null, taxPoint: string, items: LineItem[], defaultRate: number) {
-  if (!user?.vatFilingStatus || !taxPoint) return false;
+  if (!user || !taxPoint) return false;
   const payer = payerAtTaxPoint(user, taxPoint);
   const identified = user.vatFilingStatus === 'identified' && !!user.vatFilingEffectiveFrom &&
     taxPoint >= user.vatFilingEffectiveFrom;

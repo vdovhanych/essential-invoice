@@ -166,7 +166,7 @@ export async function generateInvoiceFromRecurring(template: RecurringInvoiceRow
     // A template can outlive a registration change. Preserve the agreed
     // prices and leave a conflicting invoice as a draft for manual review.
     const status = user && vatStatusOn(user, user.vat_payer, issueDate);
-    const needsVatReview = user?.vat_filing_status && (
+    const needsVatReview = !user || (
       (status === 'payer' && !user.company_dic?.trim()) ||
       lines.some(line => {
         if (line.vatTreatment === 'eu_service') return status === 'nonpayer' || !user.company_dic?.trim();

@@ -104,15 +104,15 @@ describe('Expenses', () => {
   it('shows the flat-rate banner and hides it after dismissal', async () => {
     renderPage();
     await screen.findByText('ALZA.CZ');
-    expect(screen.getByText(/paušální daň/i)).toBeInTheDocument();
+    expect(screen.getByText(/Limit paušální daně sledujeme podle příjmů/)).toBeInTheDocument();
     fireEvent.click(screen.getByText('Skrýt'));
-    expect(screen.queryByText(/Platíte paušální daň/)).not.toBeInTheDocument();
+    expect(screen.queryByText(/Limit paušální daně sledujeme podle příjmů/)).not.toBeInTheDocument();
   });
 
   it('hides the banner when not on flat rate', async () => {
     setupApi(false);
     renderPage();
     await screen.findByText('ALZA.CZ');
-    expect(screen.queryByText(/Platíte paušální daň/)).not.toBeInTheDocument();
+    expect(screen.queryByText(/Limit paušální daně sledujeme podle příjmů/)).not.toBeInTheDocument();
   });
 });

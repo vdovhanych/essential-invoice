@@ -28,6 +28,7 @@ export default function Onboarding() {
     bankAccount: '',
     bankCode: '',
   });
+  const pausalniDanEnabled = !formData.vatPayer && formData.pausalniDanEnabled;
 
   function handleChange(e: React.ChangeEvent<HTMLInputElement | HTMLTextAreaElement | HTMLSelectElement>) {
     const target = e.target;
@@ -104,13 +105,16 @@ export default function Onboarding() {
     try {
       await updateProfile({
         ...formData,
+        pausalniDanEnabled,
         onboardingCompleted: true,
-      } as any);
+      });
       await refreshUser();
       navigate('/', { replace: true });
     } catch (err: unknown) {
       const error = err as Error;
-      toast.error(error.message || t('onboarding.errorComplete'));
+      toast.error(error.message === 'flat_tax_unavailable_for_vat_payer'
+        ? t('profile:toast.vatConflict')
+        : error.message || t('onboarding.errorComplete'));
     } finally {
       setSaving(false);
     }
@@ -230,28 +234,30 @@ export default function Onboarding() {
             <hr className="" />
 
             <div className="flex items-center space-x-3">
-              <div className="p-2 bg-emerald-100 dark:bg-emerald-900/30 rounded-lg">
-                <Landmark className="h-5 w-5 text-emerald-600 dark:text-emerald-400" />
+              <div className="p-2 bg-success-bg rounded-lg">
+                <Landmark className="h-5 w-5 text-success" />
               </div>
               <h2 className="text-lg font-semibold text-text">{t('onboarding.pausalniDan.title')}</h2>
             </div>
 
-            <p className="text-sm text-text-muted">
-              {t('onboarding.pausalniDan.description')}
+            <p id="flat-tax-help" role="status" className="text-sm text-text-muted">
+              {t(formData.vatPayer ? 'profile:pausalniDan.vatBlocked' : 'onboarding.pausalniDan.description')}
             </p>
 
             <label className="flex items-center space-x-2">
               <input
                 type="checkbox"
                 name="pausalniDanEnabled"
-                checked={formData.pausalniDanEnabled}
+                aria-describedby="flat-tax-help"
+                checked={pausalniDanEnabled}
+                disabled={formData.vatPayer}
                 onChange={handleChange}
                 className="rounded-sm border-border-strong text-accent"
               />
               <span className="text-sm text-text-muted">{t('onboarding.pausalniDan.enabledLabel')}</span>
             </label>
 
-            {formData.pausalniDanEnabled && (
+            {pausalniDanEnabled && (
               <>
                 <div>
                   <label className="label">{t('onboarding.pausalniDan.tierLabel')}</label>

@@ -1,5 +1,6 @@
 import { Router, Response } from 'express';
 import { query } from '../db/init';
+import { flatTaxEnabled } from '../utils/vatStatus';
 import { AuthRequest } from '../middleware/auth';
 
 export const dashboardRouter: ReturnType<typeof Router> = Router();
@@ -92,7 +93,9 @@ dashboardRouter.get('/', async (req: AuthRequest, res: Response) => {
 
     // Get paušální daň settings from users table
     const settingsResult = await query(`
-      SELECT pausalni_dan_enabled, pausalni_dan_tier, pausalni_dan_limit
+      SELECT pausalni_dan_enabled, pausalni_dan_tier, pausalni_dan_limit,
+             vat_payer, vat_filing_profile->>'status' AS vat_filing_status,
+             vat_filing_profile->>'effectiveFrom' AS vat_effective_from
       FROM users
       WHERE id = $1
     `, [req.userId]);
@@ -148,7 +151,7 @@ dashboardRouter.get('/', async (req: AuthRequest, res: Response) => {
       yearlyExpenses: parseFloat(yearlyExpensesResult.rows[0].total_expenses),
       unmatchedPayments: parseInt(unmatchedPaymentsResult.rows[0].count),
       pausalniDan: {
-        enabled: pausalniDanSettings.pausalni_dan_enabled ?? false,
+        enabled: flatTaxEnabled(pausalniDanSettings),
         tier: tier,
         limit: limit,
         invoicedThisYear: invoicedThisYear,

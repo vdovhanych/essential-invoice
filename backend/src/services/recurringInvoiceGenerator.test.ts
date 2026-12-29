@@ -222,29 +222,40 @@ describe('Recurring Invoice Generator', () => {
     mockQuery.mockReset();
   });
 
-  it('should auto-send when enabled', async () => {
-    const autoSendTemplate = { ...baseTemplate, auto_send: true };
+  it.each([
+    [true, 'CZ9001010007', '21', true],
+    [true, 'CZ9001010007', '0', false],
+    [true, '', '21', false],
+    [false, '', '21', false],
+    [false, '', '0', true],
+  ] as const)('checks undated VAT flag %s, DIČ "%s" and rate %s before auto-send', async (payer, dic, rate, shouldSend) => {
+    const autoSendTemplate = { ...baseTemplate, auto_send: true, vat_rate: rate };
 
     mockIdempotencyCheckPass();
     mockQuery.mockResolvedValueOnce({
       rows: [{ description: 'Work', quantity: '1.00', unit: 'ks', unit_price: '1000.00', sort_order: 0 }]
     });
-    mockQuery.mockResolvedValueOnce({ rows: [{ bank_account: null, bank_code: null }] });
+    mockQuery.mockResolvedValueOnce({ rows: [{ bank_account: null, bank_code: null, vat_payer: payer, company_dic: dic }] });
     mockQuery.mockResolvedValueOnce({
       rows: [{ id: 'inv-1', invoice_number: 'FV20260301', variable_symbol: '20260301', total: '1210.00' }]
     });
     mockQuery.mockResolvedValueOnce({ rows: [] }); // item insert
     mockQuery.mockResolvedValueOnce({ rows: [] }); // update next_gen
-    // Mock client email lookup
-    mockQuery.mockResolvedValueOnce({
-      rows: [{ primary_email: 'client@test.cz', secondary_email: null }]
-    });
-    // Mock status update after send
-    mockQuery.mockResolvedValueOnce({ rows: [] });
+    if (shouldSend) {
+      mockQuery.mockResolvedValueOnce({
+        rows: [{ primary_email: 'client@test.cz', secondary_email: null }]
+      });
+      mockQuery.mockResolvedValueOnce({ rows: [] }); // status update after send
+    }
 
     const result = await generateInvoiceFromRecurring(autoSendTemplate);
 
     expect(result.success).toBe(true);
+    if (!shouldSend) {
+      expect(sendInvoiceEmail).not.toHaveBeenCalled();
+      expect(mockQuery.mock.calls.some(([sql]) => sql.includes("status = 'sent'"))).toBe(false);
+      return;
+    }
     expect(sendInvoiceEmail).toHaveBeenCalledWith('inv-1', 'user-1', 'client@test.cz', null);
 
     // Verify invoice status was updated to 'sent' (index shifted +1)

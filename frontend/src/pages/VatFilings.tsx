@@ -25,7 +25,7 @@ import { registrationOption, suggestedMetadata, suggestedPeriod, type VatSuggest
 import ExpenseVatEditor from '../components/ExpenseVatEditor';
 import VatVersions, { updateVersion, type VatVersion, type VersionAction } from '../components/VatVersions';
 import VatDashboard from '../components/VatDashboard';
-import { pragueDate, showVatFeatures } from '../utils/invoiceVat';
+import { flatTaxAvailability, pragueDate, showVatFeatures } from '../utils/invoiceVat';
 import { SavedReview, type SavedDetail } from '../components/VatReview';
 import type {
   FilingDocument,
@@ -154,19 +154,25 @@ export default function VatFilings() {
   );
 }
 
+type Workspace = FilingSnapshot & {
+  profileDefaults?: Partial<FilingProfile>;
+  profileSourceAddress?: string;
+};
+
+function initialProfile({ profile, vatPayer, profileDefaults }: Workspace) {
+  return prefillFilingProfile(profile, {
+    status: vatPayer ? 'payer' : 'nonpayer',
+    ...profileDefaults,
+  });
+}
+
 function FilingWorkspace({ showVat, showOverview }: { showVat: boolean; showOverview: boolean }) {
-  const { refreshUser } = useAuth();
+  const { user, refreshUser } = useAuth();
   const actionPending = useRef(false);
   const loadRevision = useRef(0);
   const { t, i18n } = useTranslation('vat');
   const [params, setParams] = useSearchParams();
-  const [workspace, setWorkspace] = useState<
-    | (FilingSnapshot & {
-        profileDefaults?: Partial<FilingProfile>;
-        profileSourceAddress?: string;
-      })
-    | null
-  >(null);
+  const [workspace, setWorkspace] = useState<Workspace | null>(null);
   const [lists, setLists] = useState<Lists>({
     offices: [],
     branches: [],
@@ -218,17 +224,28 @@ function FilingWorkspace({ showVat, showOverview }: { showVat: boolean; showOver
   const approvalYear = Number(profile.effectiveFrom.slice(0, 4)) + 1;
   const showApproval = profile.status === 'payer' && profile.frequency === 'quarterly' &&
     availableFilingPeriods(profile).some((p) => p.startsWith(approvalYear + '-'));
-  const dirty =
-    section === 'profile' &&
-    (!workspace?.profile ||
-      (workspace.profile.status === 'payer') !== workspace.vatPayer ||
-      profile.quarterlyApprovalYear !== workspace.profile.quarterlyApprovalYear ||
-      Object.keys(blankProfile).some(
-        (key) =>
-          profile[key as keyof FilingProfile] !==
-          (workspace.profile?.[key as keyof FilingProfile] ??
-            blankProfile[key as keyof FilingProfile]),
-      ));
+  const registered = profile.status !== 'nonpayer';
+  const savedProfile = workspace?.profile ?? blankProfile;
+  // Prefilled details are suggestions. For nonpayers only the status can change.
+  const dirty = section === 'profile' && !!workspace && (
+    profile.status !== savedProfile.status ||
+    (savedProfile.status === 'payer') !== workspace.vatPayer ||
+    (registered && (
+      profile.quarterlyApprovalYear !== savedProfile.quarterlyApprovalYear ||
+      (Object.keys(blankProfile) as (keyof FilingProfile)[]).some(
+        key => profile[key] !== (savedProfile[key] ?? blankProfile[key]),
+      )
+    ))
+  );
+  function flatTaxNotice() {
+    const { status, effectiveFrom } = profile;
+    if (!effectiveFrom) return t('flatTax.date');
+    const availability = flatTaxAvailability({ vatFilingStatus: status, vatFilingEffectiveFrom: effectiveFrom });
+    if (availability === 'blocked') return t('flatTax.stop');
+    return t(effectiveFrom.endsWith('-01-01') ? 'flatTax.january' : 'flatTax.transition', {
+      year: effectiveFrom.slice(0, 4),
+    });
+  }
   const endpoint = '/vat-filings';
   const reportError = (e: unknown) => {
     const key = e instanceof Error ? e.message : 'vat_service_failed';
@@ -246,7 +263,7 @@ function FilingWorkspace({ showVat, showOverview }: { showVat: boolean; showOver
     // A duplicate initial load must not erase a proposal after consuming the route state.
     if (revision !== loadRevision.current) return;
     setWorkspace(data);
-    setProfile(prefillFilingProfile(data.profile, data.profileDefaults));
+    setProfile(initialProfile(data));
     setVersions(history);
     setSavedDetail(null);
     setLists(codes);
@@ -358,6 +375,20 @@ function FilingWorkspace({ showVat, showOverview }: { showVat: boolean; showOver
       return updated;
     });
   }
+  const profileSelect = (name: 'status' | 'personType' | 'frequency', values: string[]) => (
+    <label className="label">
+      {t(`fields.${name}`)}
+      <select
+        className="input mt-1 min-w-0"
+        value={profile[name]}
+        onChange={(e) => updateProfile(name, e.target.value)}
+      >
+        {values.map(value => (
+          <option key={value} value={value}>{t(`options.${value}`)}</option>
+        ))}
+      </select>
+    </label>
+  );
   const field = (name: keyof FilingProfile, inputType = 'text') => (
     <label className="label" key={name}>
       {t(`fields.${name}`)}
@@ -365,7 +396,7 @@ function FilingWorkspace({ showVat, showOverview }: { showVat: boolean; showOver
         className="input mt-1 min-w-0"
         type={inputType}
         maxLength={name === 'houseOrientation' ? 4 : 150}
-        required={name === 'effectiveFrom' && profile.status !== 'nonpayer'}
+        required={name === 'effectiveFrom'}
         list={name === 'activityCode' ? 'vat-activities' : undefined}
         value={profile[name] ?? ''}
         onInput={inputType === 'date' ? (e) => updateProfile(name, e.currentTarget.value) : undefined}
@@ -459,143 +490,137 @@ function FilingWorkspace({ showVat, showOverview }: { showVat: boolean; showOver
           onSubmit={(e) => {
             e.preventDefault();
             void action(async () => {
+              const next = registered ? profile : { ...blankProfile, ...savedProfile, status: profile.status };
               await api.put(`${endpoint}/profile`, {
-                ...profile,
+                ...next,
                 quarterlyApprovalYear: showApproval && profile.quarterlyApprovalYear === approvalYear
                   ? approvalYear : undefined,
               });
               await load();
               await refreshUser();
               if (
-                profile.frequency !== workspace.profile?.frequency ||
-                profile.effectiveFrom !== workspace.profile?.effectiveFrom
+                next.frequency !== workspace.profile?.frequency ||
+                next.effectiveFrom !== workspace.profile?.effectiveFrom
               )
-                setPeriod(initialFilingPeriod(profile));
-              if (params.get('returnTo') === 'overview' && profile.status !== 'nonpayer')
+                setPeriod(initialFilingPeriod(next));
+              if (params.get('returnTo') === 'overview' && registered)
                 choose('overview');
               toast.success(t('saved'));
             });
           }}
         >
-          <div className="rounded-xl bg-surface-sunken p-4 space-y-2 text-sm text-text-secondary">
-            <p>{t('prefillHint')}</p>
-            {workspace.profileSourceAddress && (
-              <p className="break-words">
-                <strong>{t('sourceAddress')}: </strong>
-                {workspace.profileSourceAddress}
-              </p>
-            )}
-            <Link className="text-accent underline" to="/profile/company">
-              {t('openProfile')}
-            </Link>
-          </div>
-          <p className="text-sm text-text-muted">{t('profileHint')}</p>
-          {profile.status !== 'nonpayer' && profile.vatId &&
-            profile.vatId.replace(/\s/g, '').toUpperCase() !== workspace.profileDefaults?.vatId && (
-              <p className="rounded-xl bg-accent-tint p-3 text-sm text-text" role="status">
-                {t('companyVatMismatch')}{' '}
-                <Link className="text-accent-link underline" to="/profile/company">{t('openProfile')}</Link>
-              </p>
-            )}
           <div className="grid sm:grid-cols-2 lg:grid-cols-3 gap-4">
-            {(['status', 'personType', 'frequency'] as const).map((k) => (
-              <label key={k} className="label">
-                {t(`fields.${k}`)}
-                <select
-                  className="input mt-1 min-w-0"
-                  value={profile[k]}
-                  onChange={(e) => updateProfile(k, e.target.value)}
-                >
-                  {(k === 'status'
-                    ? ['nonpayer', 'payer', 'identified']
-                    : k === 'personType'
-                      ? ['individual', 'legal']
-                      : ['monthly', 'quarterly']
-                  ).map((v) => (
-                    <option key={v} value={v}>
-                      {t(`options.${v}`)}
-                    </option>
-                  ))}
-                </select>
-              </label>
-            ))}
-            {(
-              [
-                'vatId',
-                'firstName',
-                'lastName',
-                'street',
-                'houseNumber',
-                'houseOrientation',
-                'city',
-                'postcode',
-                'activityCode',
-                'email',
-              ] as const
-            ).map((k) => field(k))}
-            {field('effectiveFrom', 'date')}
-            <label className="label">
-              {t('fields.taxOffice')}
-              <select
-                className="input mt-1 min-w-0"
-                value={profile.taxOffice}
-                onChange={(e) =>
-                  setProfile({
-                    ...profile,
-                    taxOffice: e.target.value,
-                    taxOfficeBranch: '',
-                  })
-                }
-              >
-                <option value="">{t('select')}</option>
-                {lists.offices.map((o) => (
-                  <option key={o.c_ufo} value={o.c_ufo}>
-                    {o.nazu_ufo}
+            {profileSelect('status', ['nonpayer', 'payer', 'identified'])}
+            {registered && field('effectiveFrom', 'date')}
+            {registered && profileSelect('frequency', ['monthly', 'quarterly'])}
+          </div>
+          {user?.pausalniDanEnabled && profile.status === 'payer' && (
+            <p className="rounded-xl bg-accent-tint p-3 text-sm text-text" role="status">
+              {flatTaxNotice()}
+            </p>
+          )}
+          {registered && (
+            <>
+              <div className="rounded-xl bg-surface-sunken p-4 space-y-2 text-sm text-text-secondary">
+                <p>{t('prefillHint')}</p>
+                {workspace.profileSourceAddress && (
+                  <p className="break-words">
+                    <strong>{t('sourceAddress')}: </strong>
+                    {workspace.profileSourceAddress}
+                  </p>
+                )}
+                <Link className="text-accent underline" to="/profile/company">
+                  {t('openProfile')}
+                </Link>
+              </div>
+              <p className="text-sm text-text-muted">{t('profileHint')}</p>
+              {profile.vatId &&
+                profile.vatId.replace(/\s/g, '').toUpperCase() !== workspace.profileDefaults?.vatId && (
+                  <p className="rounded-xl bg-accent-tint p-3 text-sm text-text" role="status">
+                    {t('companyVatMismatch')}{' '}
+                    <Link className="text-accent-link underline" to="/profile/company">{t('openProfile')}</Link>
+                  </p>
+                )}
+              <div className="grid sm:grid-cols-2 lg:grid-cols-3 gap-4">
+                {profileSelect('personType', ['individual', 'legal'])}
+                {(
+                  [
+                    'vatId',
+                    'firstName',
+                    'lastName',
+                    'street',
+                    'houseNumber',
+                    'houseOrientation',
+                    'city',
+                    'postcode',
+                    'activityCode',
+                    'email',
+                  ] as const
+                ).map((k) => field(k))}
+                <label className="label">
+                  {t('fields.taxOffice')}
+                  <select
+                    className="input mt-1 min-w-0"
+                    value={profile.taxOffice}
+                    onChange={(e) =>
+                      setProfile({
+                        ...profile,
+                        taxOffice: e.target.value,
+                        taxOfficeBranch: '',
+                      })
+                    }
+                  >
+                    <option value="">{t('select')}</option>
+                    {lists.offices.map((o) => (
+                      <option key={o.c_ufo} value={o.c_ufo}>
+                        {o.nazu_ufo}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+                <label className="label">
+                  {t('fields.taxOfficeBranch')}
+                  <select
+                    className="input mt-1 min-w-0"
+                    value={profile.taxOfficeBranch}
+                    onChange={(e) =>
+                      setProfile({ ...profile, taxOfficeBranch: e.target.value })
+                    }
+                  >
+                    <option value="">{t('select')}</option>
+                    {lists.branches
+                      .filter((o) => o.c_ufo === profile.taxOffice)
+                      .map((o) => (
+                        <option key={o.c_pracufo} value={o.c_pracufo}>
+                          {o.nazu_pracufo}
+                        </option>
+                      ))}
+                  </select>
+                </label>
+              </div>
+              {showApproval && (
+                <label className="flex items-start gap-3 text-sm text-text-secondary">
+                  <input
+                    type="checkbox"
+                    className="mt-0.5 size-4 shrink-0 accent-accent"
+                    checked={profile.quarterlyApprovalYear === approvalYear}
+                    onChange={(e) => setProfile({
+                      ...profile,
+                      quarterlyApprovalYear: e.target.checked ? approvalYear : undefined,
+                    })}
+                  />
+                  {t('quarterlyApproval', { year: approvalYear })}
+                </label>
+              )}
+              <datalist id="vat-activities">
+                {lists.activities?.map((a) => (
+                  <option key={a.c_nace} value={a.c_nace}>
+                    {a.naz_nace}
                   </option>
                 ))}
-              </select>
-            </label>
-            <label className="label">
-              {t('fields.taxOfficeBranch')}
-              <select
-                className="input mt-1 min-w-0"
-                value={profile.taxOfficeBranch}
-                onChange={(e) =>
-                  setProfile({ ...profile, taxOfficeBranch: e.target.value })
-                }
-              >
-                <option value="">{t('select')}</option>
-                {lists.branches
-                  .filter((o) => o.c_ufo === profile.taxOffice)
-                  .map((o) => (
-                    <option key={o.c_pracufo} value={o.c_pracufo}>
-                      {o.nazu_pracufo}
-                    </option>
-                  ))}
-              </select>
-            </label>
-          </div>
-          {showApproval && (
-            <label className="flex items-start gap-3 text-sm text-text-secondary">
-              <input
-                type="checkbox"
-                className="mt-0.5 size-4 shrink-0 accent-accent"
-                checked={profile.quarterlyApprovalYear === approvalYear}
-                onChange={(e) => setProfile({
-                  ...profile,
-                  quarterlyApprovalYear: e.target.checked ? approvalYear : undefined,
-                })}
-              />
-              {t('quarterlyApproval', { year: approvalYear })}
-            </label>
+              </datalist>
+            </>
           )}
-          <datalist id="vat-activities">
-            {lists.activities?.map((a) => (
-              <option key={a.c_nace} value={a.c_nace}>
-                {a.naz_nace}
-              </option>
-            ))}
-          </datalist>
           <StickySaveBar
             show={dirty}
             saving={busy}
@@ -603,14 +628,7 @@ function FilingWorkspace({ showVat, showOverview }: { showVat: boolean; showOver
             savingLabel={t('saving')}
             message={t('unsaved')}
             discardLabel={t('discard')}
-            onDiscard={() =>
-              setProfile(
-                prefillFilingProfile(
-                  workspace.profile,
-                  workspace.profileDefaults,
-                ),
-              )
-            }
+            onDiscard={() => setProfile(initialProfile(workspace))}
           />
         </form>
       )}
