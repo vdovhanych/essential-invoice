@@ -1,3 +1,8 @@
+import { validCzechVatId } from '../utils/filingVatId';
+import { vatPayments } from '../services/vatPayment';
+import { vatRegister } from '../services/vatRegister';
+import { documentPlacement } from '../services/vatPlacement';
+import type { FilingIssue, FilingReview, FilingSnapshot } from '../services/vatFilingTypes';
 import { filingProfileDefaults } from '../services/vatFilingDefaults';
 import { expenseVatBreakdown, expenseVatTotals } from '../utils/expenseVat';
 import { Router, type Response } from 'express';
@@ -11,6 +16,7 @@ import {
   validBusinessPercent,
 } from '../services/vatDeduction';
 import {
+  filingDeadline,
   periodBounds,
   reviewFiling,
   supportedPeriods,
@@ -228,12 +234,15 @@ vatFilingRouter.put(
         );
         if (!d) return null;
         if (m.fingerprint !== d.fingerprint) return false;
+        // Inline decisions must not overwrite a review saved in another tab.
+        if (m.snapshotHash !== undefined && fingerprint(snapshot) !== m.snapshotHash)
+          return 'review_changed';
         if (
           m.registrationClaim &&
           (snapshot.profile?.status !== 'payer' ||
             snapshot.profile.effectiveFrom !== m.registrationDate)
         )
-          return 'registration_changed';
+          return 'review_changed';
         if (buckets) {
           const totals = expenseVatTotals(buckets);
           if (
@@ -279,7 +288,7 @@ vatFilingRouter.put(
         );
         return clean;
       });
-      if (saved === 'registration_changed')
+      if (saved === 'review_changed')
         return res.status(409).json({ error: 'review_changed' });
       if (saved === 'breakdown_totals')
         return res.status(422).json({ error: 'breakdown_totals' });
@@ -357,7 +366,7 @@ vatFilingRouter.get('/exchange-rate', async (req: AuthRequest, res) => {
 
 // The dashboard uses the same return rows without serializing taxpayer
 // details, rendering XML or reading version history.
-vatFilingRouter.get('/summary', async (req: AuthRequest, res) => {
+vatFilingRouter.get(['/summary', '/register.xlsx'], async (req: AuthRequest, res) => {
   const period = req.query.period;
   if (typeof period !== 'string') return res.status(400).json({ error: 'filing_parameters' });
   let bounds;
@@ -376,31 +385,42 @@ vatFilingRouter.get('/summary', async (req: AuthRequest, res) => {
       return res.status(400).json({ error: 'filing_parameters' });
 
     const review = reviewFiling(snapshot, period, 'DPHDP3');
-    const blockers = review.issues.filter(i => i.severity === 'blocker');
-    const excluded = new Set(blockers.flatMap(i => i.documentId ? [i.direction + ':' + i.documentId] : []));
-    // Some blockers (e.g. unsupported asset limits) still produce diagnostic
-    // rows in a review. Never count them towards the estimated balance.
-    const { rows } = excluded.size === 0 ? review : reviewFiling({
-      ...snapshot,
-      documents: snapshot.documents.filter(d => !excluded.has(d.direction + ':' + d.id)),
-    }, period, 'DPHDP3');
     res.setHeader('Cache-Control', 'private, no-store');
-    res.json({
-      period,
-      from: review.partialPeriod?.from ?? bounds.from,
-      to: bounds.to,
-      outputVat: rows[62].tax,
-      deduction: rows[63].tax,
-      payable: rows[64].tax,
-      excess: rows[65].tax,
-      excludedDocuments: excluded.size,
-      hasFilingBlockers: blockers.some(i => !i.documentId),
-      drafts: review.issues.filter(i => i.code === 'draft_excluded').length,
-    });
+    if (req.path === '/register.xlsx') {
+      if (req.query.snapshotHash && req.query.snapshotHash !== fingerprint(snapshot))
+        return res.status(409).json({ error: 'review_changed' });
+      return res.attachment('DPH-' + period + '.xlsx').send(vatRegister(snapshot, review, req.query.lang === 'en'));
+    }
+    res.json(periodSummary(snapshot, review));
   } catch {
     fail(res);
   }
 });
+
+function periodSummary(snapshot: FilingSnapshot, review: FilingReview) {
+  const { period } = review;
+  const bounds = periodBounds(period);
+  const blockers = review.issues.filter(i => i.severity === 'blocker');
+  const excluded = new Set(blockers.flatMap(i => i.documentId ? [i.direction + ':' + i.documentId] : []));
+  // Some blockers (e.g. unsupported asset limits) still produce diagnostic
+  // rows in a review. Never count them towards the estimated balance.
+  const { rows } = excluded.size === 0 ? review : reviewFiling({
+    ...snapshot,
+    documents: snapshot.documents.filter(d => !excluded.has(d.direction + ':' + d.id)),
+  }, period, 'DPHDP3');
+  return {
+    period,
+    from: review.partialPeriod?.from ?? bounds.from,
+    to: bounds.to,
+    outputVat: rows[62].tax,
+    deduction: rows[63].tax,
+    payable: rows[64].tax,
+    excess: rows[65].tax,
+    excludedDocuments: excluded.size,
+    hasFilingBlockers: blockers.some(i => !i.documentId),
+    drafts: review.issues.filter(i => i.code === 'draft_excluded').length,
+  };
+}
 
 function compareDocuments(before: FilingDocument[], after: FilingDocument[]) {
   const prior = new Map(before.map(d => [d.id, d]));
@@ -419,6 +439,145 @@ function compareDocuments(before: FilingDocument[], after: FilingDocument[]) {
   return { documents, removed };
 }
 
+async function checkXml(review: FilingReview, snapshot: FilingSnapshot) {
+  if (!review.applicable || review.issues.some(i => i.severity === 'blocker')) return;
+  const xml = generateFilingXml(review, snapshot.profile!, todayInPrague());
+  const checked = await validateFilingXml(review.type, xml);
+  if (!checked.valid) review.issues.push({ severity: 'blocker', code: 'xml_invalid' });
+}
+
+interface Submission {
+  id: string;
+  submitted_on: string;
+  profile: FilingSnapshot['profile'];
+  vat_payer: boolean;
+  documents: FilingDocument[];
+}
+
+// Archived submissions remain valid comparison baselines. Drafts never are.
+async function comparison(db: { query: Function }, userId: string, snapshot: FilingSnapshot, review: FilingReview) {
+  const previous = await db.query(
+    `SELECT id, to_char(submitted_on, 'YYYY-MM-DD') AS submitted_on,
+            snapshot->'profile' AS profile, snapshot->'vatPayer' AS vat_payer,
+            COALESCE(calculation->'documents', snapshot->'documents') AS documents
+     FROM vat_filing_versions
+     WHERE user_id = $1 AND period = $2 AND filing_type = $3 AND submitted_on IS NOT NULL
+     ORDER BY submitted_on DESC, submission_recorded_at DESC, id DESC LIMIT 1`,
+    [userId, review.period, review.type],
+  );
+  const old: Submission | undefined = previous.rows[0];
+  const changes = old ? {
+    profile: fingerprint(old.profile) !== fingerprint(snapshot.profile) || old.vat_payer !== snapshot.vatPayer,
+    ...compareDocuments(old.documents ?? [], review.documents),
+  } : null;
+  return {
+    previousId: old?.id || null,
+    previousSubmittedOn: old?.submitted_on ?? null,
+    changed: changes ? changes.profile || changes.documents.length > 0 : null,
+    changes,
+  };
+}
+
+vatFilingRouter.get('/documents/:direction/:id/placement', async (req: AuthRequest, res) => {
+  const { direction, id } = req.params;
+  if ((direction !== 'issued' && direction !== 'received') || typeof id !== 'string' || !uuid(id))
+    return res.status(400).json({ error: 'document_invalid' });
+  try {
+    const snapshot = await transaction(req.userId!, db =>
+      loadFilingSnapshot(db, req.userId!, { direction, id }));
+    const doc = snapshot.documents.find(d => d.id === id && d.direction === direction);
+    if (!doc) return res.status(404).json({ error: 'not_found' });
+    res.setHeader('Cache-Control', 'private, no-store');
+    res.json(documentPlacement(snapshot, doc));
+  } catch {
+    fail(res);
+  }
+});
+
+vatFilingRouter.get('/period', async (req: AuthRequest, res) => {
+  const period = req.query.period;
+  if (typeof period !== 'string') return res.status(400).json({ error: 'filing_parameters' });
+  let bounds;
+  try {
+    bounds = periodBounds(period);
+  } catch {
+    return res.status(400).json({ error: 'filing_parameters' });
+  }
+  try {
+    const data = await transaction(req.userId!, async db => {
+      const snapshot = await loadFilingSnapshot(db, req.userId!);
+      const p = snapshot.profile;
+      if (!p || p.status === 'nonpayer' || !validDate(p.effectiveFrom))
+        return { error: 'profile_required' };
+      if (bounds.to < p.effectiveFrom || bounds.quarter !== (p.frequency === 'quarterly'))
+        return { error: 'filing_parameters' };
+      const deadline = filingDeadline(period);
+      const today = todayInPrague();
+      const reviews = filingTypes.map(type => reviewFiling(snapshot, period, type));
+      const [vat] = reviews;
+      const snapshotHash = fingerprint(snapshot);
+      const versions = await db.query(
+        `SELECT id, period, filing_type, filing_mode, schema_version, created_at, ${versionState},
+                snapshot_hash = $3 AS matches_snapshot
+         FROM vat_filing_versions WHERE user_id = $1 AND period = $2 ORDER BY created_at DESC, id DESC`,
+        [req.userId, period, snapshotHash],
+      );
+      const forms = [];
+      const issues = new Map<string, FilingIssue & { types: FilingType[] }>();
+      const ids = new Set(vat.documents.map(d => d.id));
+      for (const review of reviews) {
+        const { type, applicable, reason } = review;
+        const prior = await comparison(db, req.userId!, snapshot, review);
+        await checkXml(review, snapshot);
+        // An identified person has no KH. A KH contact address is irrelevant
+        // when there are no reportable transactions in the reviewed period.
+        const relevant = review.issues.filter(i => i.code !== 'epo_check' &&
+          (applicable || i.field !== 'email') && reason !== 'identified_no_kh');
+        const blocked = relevant.some(i => i.severity === 'blocker');
+        for (const issue of relevant) {
+          if (issue.documentId) ids.add(issue.documentId);
+          const key = JSON.stringify(issue);
+          const shared = issues.get(key) ?? { ...issue, types: [] as FilingType[] };
+          if (!shared.types.includes(type)) shared.types.push(type);
+          issues.set(key, shared);
+        }
+        forms.push({
+          type, applicable, blocked, ...prior,
+          reason: reason === 'review_required' && !blocked ? 'no_activity' : reason,
+          canReplace: !!prior.previousId && applicable && !blocked && type !== 'DPHSHV' && today <= deadline,
+        });
+      }
+      return {
+        ...periodSummary(snapshot, vat), deadline, forms, versions: versions.rows,
+        ...await vatPayments(db, req.userId!, period),
+        snapshotHash,
+        issues: [...issues.values()],
+        rows: vat.rows, statement: vat.statement, reconciliation: vat.reconciliation,
+        documents: snapshot.documents.filter(d => ids.has(d.id)).map(d => {
+          const ref = { id: d.id, number: d.number, direction: d.direction };
+          // Only offer the shortcut on a new domestic candidate. Do not
+          // overwrite a prior decision or assume receipt from the issue date.
+          if (d.direction !== 'received' || d.metadata || d.currency !== 'CZK' ||
+              p.status !== 'payer' || d.status === 'cancelled' || !d.sourceNumber?.trim() ||
+              !validCzechVatId(d.clientVatId) || !validDate(d.deliveryDate) ||
+              d.deliveryDate < bounds.from || d.deliveryDate < p.effectiveFrom ||
+              d.deliveryDate > bounds.to || d.deliveryDate > today || d.tax <= 0 ||
+              !d.buckets.every(b => [12, 21].includes(b.rate))) return ref;
+          return { ...ref, purchase: {
+            supplier: d.clientName, sourceNumber: d.sourceNumber, vatId: d.clientVatId,
+            taxPoint: d.deliveryDate, tax: d.tax, total: d.total, fingerprint: d.fingerprint,
+          } };
+        }),
+      };
+    });
+    if ('error' in data) return res.status(data.error === 'profile_required' ? 409 : 400).json(data);
+    res.setHeader('Cache-Control', 'private, no-store');
+    res.json(data);
+  } catch {
+    fail(res);
+  }
+});
+
 vatFilingRouter.post('/review', async (req: AuthRequest, res) => {
   let params;
   try {
@@ -435,45 +594,16 @@ vatFilingRouter.post('/review', async (req: AuthRequest, res) => {
         params.type,
         params.mode,
       );
-      if (
-        review.applicable &&
-        !review.issues.some((i) => i.severity === 'blocker')
-      ) {
-        const today = todayInPrague();
-        const xml = generateFilingXml(review, snapshot.profile!, today);
-        const checked = await validateFilingXml(params.type, xml);
-        if (!checked.valid)
-          review.issues.push({ severity: 'blocker', code: 'xml_invalid' });
-      }
-      const hash = fingerprint(snapshot);
-      // Archiving only hides the version. A newer draft cannot supersede a filing.
-      const previous = await db.query(
-        `SELECT id, to_char(submitted_on, 'YYYY-MM-DD') AS submitted_on,
-                snapshot->'profile' AS profile, snapshot->'vatPayer' AS vat_payer,
-                COALESCE(calculation->'documents', snapshot->'documents') AS documents
-         FROM vat_filing_versions
-         WHERE user_id = $1 AND period = $2 AND filing_type = $3 AND submitted_on IS NOT NULL
-         ORDER BY submitted_on DESC, submission_recorded_at DESC, id DESC LIMIT 1`,
-        [req.userId, params.period, params.type],
-      );
-      const old = previous.rows[0];
-      // The export guard still hashes the entire snapshot. For the comparison,
-      // use the documents considered by each period's calculation.
-      const changes = old ? {
-        profile: fingerprint(old.profile) !== fingerprint(snapshot.profile) || old.vat_payer !== snapshot.vatPayer,
-        ...compareDocuments(old.documents ?? [], review.documents),
-      } : null;
+      await checkXml(review, snapshot);
+      const prior = await comparison(db, req.userId!, snapshot, review);
       return {
         review,
         applicability: filingTypes.map((type) => {
           const r = reviewFiling(snapshot, params.period, type, 'original');
           return { type, applicable: r.applicable, reason: r.reason };
         }),
-        snapshotHash: hash,
-        previousId: old?.id || null,
-        previousSubmittedOn: old?.submitted_on ?? null,
-        changed: changes ? changes.profile || changes.documents.length > 0 : null,
-        changes,
+        snapshotHash: fingerprint(snapshot),
+        ...prior,
       };
     });
     res.json(data);
@@ -484,7 +614,8 @@ vatFilingRouter.post('/review', async (req: AuthRequest, res) => {
 const versionState = `CASE WHEN archived_at IS NOT NULL THEN 'archived'
                           WHEN submitted_on IS NOT NULL THEN 'submitted'
                           ELSE 'draft' END AS status,
-                      to_char(submitted_on, 'YYYY-MM-DD') AS submitted_on, archived_at`;
+                      to_char(submitted_on, 'YYYY-MM-DD') AS submitted_on, archived_at,
+                      to_char(paid_on, 'YYYY-MM-DD') AS paid_on, paid_amount::float8 AS paid_amount`;
 
 vatFilingRouter.post('/versions', async (req: AuthRequest, res) => {
   let params;
@@ -511,6 +642,17 @@ vatFilingRouter.post('/versions', async (req: AuthRequest, res) => {
         review.issues.some((i) => i.severity === 'blocker')
       )
         return { status: 422, error: 'filing_blocked', review };
+      // A different tab may have recorded a submission since period review.
+      const prior = await db.query(
+        `SELECT id FROM vat_filing_versions
+         WHERE user_id = $1 AND period = $2 AND filing_type = $3 AND submitted_on IS NOT NULL
+         ORDER BY submitted_on DESC, submission_recorded_at DESC, id DESC LIMIT 1`,
+        [req.userId, params.period, params.type],
+      );
+      const previousId = prior.rows[0]?.id ?? null;
+      if ((params.mode === 'replacement') !== !!previousId ||
+          (req.body.previousId !== undefined && req.body.previousId !== previousId))
+        return { status: 409, error: 'version_state' };
       const today = todayInPrague();
       const xml = generateFilingXml(review, snapshot.profile!, today);
       const validation = await validateFilingXml(params.type, xml);
@@ -583,6 +725,47 @@ async function changeVersion(req: AuthRequest, res: Response, sql: string, submi
     fail(res);
   }
 }
+
+async function changePayment(req: AuthRequest, res: Response) {
+  const { period } = req.params;
+  const { versionId, paidOn, amount, confirm } = req.body ?? {};
+  const undo = req.method === 'DELETE';
+  if (typeof period !== 'string' || !uuid(versionId) || !Number.isSafeInteger(amount) || amount <= 0 ||
+      (undo && confirm !== true)) return res.status(400).json({ error: 'payment_invalid' });
+  if (!validDate(paidOn) || paidOn.startsWith('0000-') || paidOn > todayInPrague())
+    return res.status(400).json({ error: 'payment_date' });
+  try {
+    periodBounds(period);
+  } catch {
+    return res.status(400).json({ error: 'filing_parameters' });
+  }
+  const owner = req.userId!;
+  try {
+    const status = await transaction(owner, async db => {
+      const { payment } = await vatPayments(db, owner, period, true);
+      if (!payment) return 409;
+      const latest = payment.entries[0];
+      if (undo) {
+        if (latest?.versionId !== versionId || latest.paidOn !== paidOn || latest.amount !== amount) return 409;
+      } else if (payment.versionId !== versionId || payment.remaining !== amount) return 409;
+      const result = await db.query(
+        `UPDATE vat_filing_versions SET paid_on = $4::date, paid_amount = $5
+          WHERE id = $1 AND user_id = $2 AND period = $3 AND filing_type = 'DPHDP3'
+            AND submitted_on IS NOT NULL AND paid_on IS ${undo ? 'NOT NULL' : 'NULL'}
+          RETURNING id`,
+        [versionId, owner, period, undo ? null : paidOn, undo ? null : payment.remaining],
+      );
+      return result.rows.length ? 204 : 409;
+    });
+    if (status === 204) return res.status(status).end();
+    return res.status(409).json({ error: 'payment_changed' });
+  } catch (e) {
+    if ((e as { code?: string }).code === '40001') return res.status(409).json({ error: 'payment_changed' });
+    fail(res);
+  }
+}
+vatFilingRouter.put('/payments/:period', changePayment);
+vatFilingRouter.delete('/payments/:period', changePayment);
 
 vatFilingRouter.post('/versions/:id/mark-submitted', (req: AuthRequest, res) => {
   const submittedOn = req.body?.submittedOn;

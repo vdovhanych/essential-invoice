@@ -1,3 +1,4 @@
+import { todayInPrague } from '../utils/vatStatus';
 import { validCzechVatId, validEuServiceVatId } from '../utils/filingVatId';
 import { roundMoney } from '../utils/money';
 import {
@@ -40,6 +41,17 @@ export function periodBounds(period: string) {
     month,
     quarter,
   };
+}
+// For the supported 2026–27 periods only Christmas holidays can coincide
+// with the 25th or the next weekday. Recheck when extending supported years.
+export function filingDeadline(period: string) {
+  const deadline = new Date(periodBounds(period).to + 'T00:00:00Z');
+  deadline.setUTCMonth(deadline.getUTCMonth() + 1, 25);
+  while (
+    [0, 6].includes(deadline.getUTCDay()) ||
+    (deadline.getUTCMonth() === 11 && [25, 26].includes(deadline.getUTCDate()))
+  ) deadline.setUTCDate(deadline.getUTCDate() + 1);
+  return deadline.toISOString().slice(0, 10);
 }
 export function validDate(v: unknown): v is string {
   return (
@@ -196,22 +208,11 @@ export function reviewFiling(
   )
     issue('correction_workflow');
   if (mode === 'replacement') {
-    const deadline = new Date(`${b.to}T00:00:00Z`);
-    deadline.setUTCMonth(deadline.getUTCMonth() + 1, 25);
-    while (
-      [0, 6].includes(deadline.getUTCDay()) ||
-      (deadline.getUTCMonth() === 11 &&
-        [25, 26].includes(deadline.getUTCDate()))
-    )
-      deadline.setUTCDate(deadline.getUTCDate() + 1);
-    const today = new Intl.DateTimeFormat('sv-SE', {
-      timeZone: 'Europe/Prague',
-    }).format(new Date());
     issue(
       'replacement_deadline',
       undefined,
       undefined,
-      today > deadline.toISOString().slice(0, 10) ? 'blocker' : 'warning',
+      todayInPrague() > filingDeadline(period) ? 'blocker' : 'warning',
     );
   }
   const row = (n: number, base: number, tax: number, id: string) => {

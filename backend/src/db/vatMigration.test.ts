@@ -59,7 +59,8 @@ describe.skipIf(!enabled)('VAT filing migrations on real PostgreSQL', () => {
       // A pre-status export has no evidence of submission. Migration must
       // preserve the original bytes and must remain safe on every startup.
       await pool.query(`ALTER TABLE vat_filing_versions
-        DROP COLUMN submitted_on CASCADE, DROP COLUMN submission_recorded_at CASCADE, DROP COLUMN archived_at`);
+        DROP COLUMN submitted_on CASCADE, DROP COLUMN submission_recorded_at CASCADE, DROP COLUMN archived_at,
+        DROP COLUMN paid_amount, DROP COLUMN paid_on`);
       await initializeDatabase();
       await initializeDatabase();
       await expect(
@@ -91,16 +92,16 @@ describe.skipIf(!enabled)('VAT filing migrations on real PostgreSQL', () => {
       const mark = (path: string, submittedOn = today) =>
         request(app).post(path + '/mark-submitted').send({ submittedOn });
       const remove = (path: string) => request(app).delete(path).send({ confirm: true });
-      const create = async () => {
+      const create = async (tax = 0) => {
         const { rows } = await pool.query(`INSERT INTO vat_filing_versions
           (user_id,period,filing_type,filing_mode,schema_version,snapshot,snapshot_hash,calculation,validation,xml,created_at)
-          VALUES ($1,'2026-08','DPHDP3','replacement','03.01.03','{}','hash','{}','{}','new bytes',now() - interval '3 days')
-          RETURNING id`, [owner]);
+          VALUES ($1,'2026-08','DPHDP3','replacement','03.01.03','{}','hash',$2::jsonb,'{}','new bytes',now() - interval '3 days')
+          RETURNING id`, [owner, JSON.stringify({ rows: { 64: { tax } } })]);
         return '/versions/' + rows[0].id;
       };
 
       expect((await request(app).get('/versions').expect(200)).body[0])
-        .toMatchObject({ status: 'draft', submitted_on: null });
+        .toMatchObject({ status: 'draft', submitted_on: null, paid_on: null, paid_amount: null });
       expect((await review()).previousId).toBeNull();
       await mark(legacy, yesterday).expect(400);
       await mark(legacy).set('x-test-user', '00000000-0000-4000-8000-000000000099').expect(404);
@@ -118,9 +119,31 @@ describe.skipIf(!enabled)('VAT filing migrations on real PostgreSQL', () => {
       const draft = await create();
       expect((await review()).previousId).toBe(version.rows[0].id);
       expect((await request(app).post(legacy + '/restore').expect(200)).body.status).toBe('submitted');
-      const replacement = await create();
+      const replacement = await create(250);
       await mark(replacement).expect(200);
       expect((await review()).previousId).toBe(replacement.split('/').pop());
+
+      const paymentPath = '/payments/2026-08';
+      const payment = { versionId: replacement.split('/').pop(), paidOn: today, amount: 250 };
+      await request(app).put(paymentPath).set('x-test-user', '00000000-0000-4000-8000-000000000099')
+        .send(payment).expect(409);
+      const competing = await Promise.all([1, 2].map(() => request(app).put(paymentPath).send(payment)));
+      expect(competing.map(r => r.status).sort()).toEqual([204, 409]);
+      await request(app).post(replacement + '/archive').expect(200);
+      await initializeDatabase();
+      expect((await request(app).get(replacement).expect(200)).body)
+        .toMatchObject({ paid_on: today, paid_amount: 250, status: 'archived' });
+      const higher = await create(300);
+      await mark(higher).expect(200);
+      const overview = async () => (await request(app).get('/period?period=2026-08').expect(200)).body;
+      expect((await overview()).payment).toMatchObject({ payable: 300, paid: 250, remaining: 50 });
+      const topUp = { ...payment, versionId: higher.split('/').pop(), amount: 50 };
+      await request(app).put(paymentPath).send(topUp).expect(204);
+      expect((await overview()).payment.remaining).toBe(0);
+      await request(app).delete(paymentPath).send({ ...payment, confirm: true }).expect(409);
+      await request(app).delete(paymentPath).send({ ...topUp, confirm: true }).expect(204);
+      expect((await overview()).payment.remaining).toBe(50);
+      expect((await request(app).get(higher + '/xml').expect(200)).text).toBe('new bytes');
 
       await request(app).post(draft + '/archive').expect(200);
       await mark(draft).expect(409);

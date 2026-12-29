@@ -86,26 +86,27 @@ export function normalizeDocument(
 export async function loadFilingSnapshot(
   db: { query: Function },
   userId: string,
+  only?: Pick<FilingDocument, 'direction' | 'id'>,
 ): Promise<FilingSnapshot> {
   const user = await db.query(
     'SELECT vat_filing_profile, vat_payer FROM users WHERE id = $1',
     [userId],
   );
-  const invoices = await db.query(
+  const invoices = only?.direction === 'received' ? { rows: [] } : await db.query(
     `SELECT i.*, c.company_name AS client_name, c.dic AS client_dic,
     COALESCE((SELECT jsonb_agg(ii ORDER BY ii.sort_order, ii.id) FROM invoice_items ii WHERE ii.invoice_id = i.id), '[]') AS lines,
     COALESCE((SELECT jsonb_agg(jsonb_build_object('transaction_date', p.transaction_date, 'amount', p.amount) ORDER BY p.transaction_date, p.id) FROM payments p WHERE p.invoice_id = i.id AND p.user_id = i.user_id), '[]') AS payments
     FROM invoices i LEFT JOIN clients c ON c.id = i.client_id AND c.user_id = i.user_id
-    WHERE i.user_id = $1 ORDER BY i.issue_date, i.id`,
-    [userId],
+    WHERE i.user_id = $1 ${only ? 'AND i.id = $2' : ''} ORDER BY i.issue_date, i.id`,
+    only ? [userId, only.id] : [userId],
   );
-  const expenses = await db.query(
+  const expenses = only?.direction === 'issued' ? { rows: [] } : await db.query(
     `SELECT e.id, e.expense_number, e.supplier_invoice_number, e.issue_date, e.delivery_date,
     e.due_date, e.paid_at, e.status, e.currency, e.amount, e.vat_rate, e.vat_amount, e.total, e.exchange_rate,
     e.client_id, e.vat_breakdown, e.vat_filing, c.company_name AS client_name, c.dic AS client_dic
     FROM expenses e LEFT JOIN clients c ON c.id = e.client_id AND c.user_id = e.user_id
-    WHERE e.user_id = $1 ORDER BY e.issue_date, e.id`,
-    [userId],
+    WHERE e.user_id = $1 ${only ? 'AND e.id = $2' : ''} ORDER BY e.issue_date, e.id`,
+    only ? [userId, only.id] : [userId],
   );
   return {
     profile: user.rows[0]?.vat_filing_profile || null,

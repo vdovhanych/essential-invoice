@@ -10,18 +10,20 @@ vi.mock('../context/AuthContext', () => ({
 vi.mock('../utils/api', () => ({
   api: { get: vi.fn(), post: vi.fn(), put: vi.fn(), delete: vi.fn(), download: vi.fn() },
 }));
-const review = {
-  period: '2026-08',
-  type: 'DPHDP3',
-  mode: 'original',
-  applicable: true,
-  reason: 'return_obligation',
-  issues: [],
-  rows: { 1: { base: 100, tax: 21, documents: [] } },
-  statement: [],
-  reconciliation: [],
-  documents: [],
+const returnForm = {
+  type: 'DPHDP3', applicable: true, reason: 'return_obligation', blocked: false,
+  previousId: null, previousSubmittedOn: null, changed: null, changes: null, canReplace: false,
 };
+function periodData(period: string) {
+  return {
+    period, from: period === '2027-01' ? '2027-01-15' : '2026-08-01', to: period === '2027-01' ? '2027-01-31' : '2026-08-31',
+    deadline: '2026-09-25', snapshotHash: 'checked', payable: 21, outputVat: 21, deduction: 0, excess: 0,
+    drafts: 0, excludedDocuments: 0, hasFilingBlockers: false,
+    forms: [returnForm, ...['DPHKH1', 'DPHSHV'].map(type => ({ ...returnForm, type, applicable: false, reason: 'no_activity' }))],
+    issues: [], rows: { 1: { base: 100, tax: 21, documents: [] } }, statement: [], reconciliation: [],
+    documents: [], versions: [],
+  };
+}
 beforeEach(async () => {
   vi.resetAllMocks();
   await i18n.changeLanguage('en');
@@ -39,11 +41,14 @@ async function selectPeriod(label: string, year: string) {
   fireEvent.click(screen.getByRole('radio', { name: `${label} ${year}` }));
 }
 
-function renderReview(effectiveFrom: string, frequency = 'monthly') {
-  vi.mocked(api.get).mockResolvedValueOnce({
-    profile: { status: 'payer', frequency, effectiveFrom },
-    vatPayer: true,
-    documents: [],
+function renderReview(effectiveFrom: string, frequency = 'monthly', overrides: object = {}) {
+  vi.mocked(api.get).mockImplementation(async path => {
+    if (path.endsWith('/workspace')) return {
+      profile: { status: 'payer', frequency, effectiveFrom }, vatPayer: true, documents: [],
+    };
+    if (path.endsWith('/code-lists')) return { offices: [], branches: [], countries: [] };
+    if (path.includes('/period?')) return { ...periodData(path.split('=')[1]), ...overrides };
+    return [];
   });
   render(
     <MemoryRouter initialEntries={['/vat-filings?section=review']}>
@@ -72,16 +77,12 @@ it('shows only the registered year and previews partial dates only on the return
   expect(january).toBeChecked();
   expect(screen.getByText('První přiznání')).toBeInTheDocument();
   expect(screen.getByText('15. 1. 2027 – 31. 1. 2027')).toBeInTheDocument();
-  for (const type of ['DPHKH1', 'DPHSHV']) {
-    fireEvent.change(screen.getByLabelText('Formulář'), {
-      target: { value: type },
-    });
-    expect(screen.getByText('1. 1. 2027 – 31. 1. 2027')).toBeInTheDocument();
+  expect(screen.queryByLabelText('Formulář')).not.toBeInTheDocument();
+  for (const button of await screen.findAllByRole('button', { name: 'Proč?' })) {
+    fireEvent.click(button);
+    expect(screen.getAllByText('1. 1. 2027 – 31. 1. 2027').length).toBeGreaterThan(0);
     expect(screen.queryByText('První přiznání')).not.toBeInTheDocument();
   }
-  fireEvent.change(screen.getByLabelText('Formulář'), {
-    target: { value: 'DPHDP3' },
-  });
   fireEvent.click(screen.getByRole('radio', { name: 'Únor 2027' }));
   expect(screen.getByText('1. 2. 2027 – 28. 2. 2027')).toBeInTheDocument();
   expect(screen.queryByText('První přiznání')).not.toBeInTheDocument();
@@ -98,25 +99,15 @@ it('keeps the selected month across years and falls back to the registration mon
   expect(screen.getByRole('radio', { name: 'July 2027' })).toBeChecked();
 });
 
-it('submits the selected calendar quarter and clears the result on a year change', async () => {
-  vi.mocked(api.post).mockResolvedValue({
-    review: { ...review, period: '2027-Q2' },
-  });
+it('automatically checks the selected quarter and clears the result on a year change', async () => {
   renderReview('2025-01-01', 'quarterly');
   await selectPeriod('Q2', '2027');
   expect(screen.getAllByRole('radio')).toHaveLength(4);
   expect(screen.getByText('4/1/2027 – 6/30/2027')).toBeInTheDocument();
-  fireEvent.click(
-    screen.getByRole('button', { name: 'Calculate and validate' }),
-  );
-  const save = await screen.findByRole('button', {
-    name: 'Save new version and download XML',
-  });
-  expect(api.post).toHaveBeenCalledWith('/vat-filings/review', {
-    period: '2027-Q2',
-    type: 'DPHDP3',
-    mode: 'original',
-  });
+  fireEvent.click(await screen.findByRole('button', { name: 'Review form' }));
+  const save = await screen.findByRole('button', { name: 'Save new version and download XML' });
+  expect(api.get).toHaveBeenCalledWith('/vat-filings/period?period=2027-Q2');
+  expect(api.post).not.toHaveBeenCalled();
   fireEvent.click(screen.getByRole('button', { name: '2026' }));
   expect(save).not.toBeInTheDocument();
   expect(screen.getByRole('radio', { name: 'Q2 2026' })).toBeChecked();
@@ -127,79 +118,41 @@ it('offers a profile correction instead of calculating before a future registrat
   const edit = await screen.findByRole('button', {
     name: 'Edit taxpayer details',
   });
-  expect(
-    screen.getByRole('button', { name: 'Calculate and validate' }),
-  ).toBeDisabled();
+  expect(api.get).not.toHaveBeenCalledWith(expect.stringContaining('/period?'));
   expect(screen.queryByRole('radio')).not.toBeInTheDocument();
   fireEvent.click(edit);
   expect(await screen.findByLabelText('First name')).toBeInTheDocument();
   expect(api.post).not.toHaveBeenCalled();
 });
 
-it('blocks downloads until the review passes and invalidates review when the period changes', async () => {
-  vi.mocked(api.post).mockResolvedValue({
-    review: {
-      ...review,
-      issues: [{ severity: 'blocker', code: 'profile_required' }],
-    },
-    snapshotHash: 'hash',
-    previousId: null,
+it('shows a shared problem once, with a direct route back to the same period and no XML action', async () => {
+  renderReview('2026-01-01', 'monthly', {
+    forms: periodData('2026-08').forms.map(f => ({ ...f, blocked: true })),
+    issues: [{ severity: 'blocker', code: 'review_document', documentId: 'i1', types: ['DPHDP3', 'DPHKH1', 'DPHSHV'] }],
+    documents: [{ id: 'i1', number: 'INV-123', direction: 'issued' }],
   });
-  render(
-    <MemoryRouter initialEntries={['/vat-filings?section=review']}>
-      <VatFilings />
-    </MemoryRouter>,
-  );
   await selectPeriod('August', '2026');
-  fireEvent.click(
-    await screen.findByRole('button', { name: 'Calculate and validate' }),
-  );
-  expect(
-    await screen.findByRole('button', {
-      name: 'Save new version and download XML',
-    }),
-  ).toBeDisabled();
-  fireEvent.click(screen.getByRole('radio', { name: 'September 2026' }));
-  expect(
-    screen.queryByRole('button', { name: 'Save new version and download XML' }),
-  ).not.toBeInTheDocument();
+  expect(await screen.findByRole('link', { name: 'INV-123' })).toHaveAttribute('href',
+    '/vat-filings?section=documents&document=i1&direction=issued&period=2026-08&returnTo=overview');
+  expect(screen.getAllByText('Undetermined')).toHaveLength(2);
+  fireEvent.click(screen.getByRole('button', { name: 'Review form' }));
+  expect(screen.queryByRole('button', { name: 'Save new version and download XML' })).not.toBeInTheDocument();
 });
-it('creates a version from reviewed hash and downloads that version', async () => {
-  vi.mocked(api.post)
-    .mockResolvedValueOnce({
-      review,
-      snapshotHash: 'reviewed',
-      previousId: null,
-    })
-    .mockResolvedValueOnce({ ...draft, id: 'v1' });
-  render(
-    <MemoryRouter initialEntries={['/vat-filings?section=review']}>
-      <VatFilings />
-    </MemoryRouter>,
-  );
-  // Download metadata must come from the reviewed snapshot, not the current form.
-  await selectPeriod('September', '2026');
-  fireEvent.click(
-    await screen.findByRole('button', { name: 'Calculate and validate' }),
-  );
-  fireEvent.click(
-    await screen.findByRole('button', {
-      name: 'Save new version and download XML',
-    }),
-  );
-  await waitFor(() =>
-    expect(api.post).toHaveBeenCalledWith('/vat-filings/versions', {
-      period: '2026-08',
-      type: 'DPHDP3',
-      mode: 'original',
-      snapshotHash: 'reviewed',
-    }),
-  );
-  expect(api.download).toHaveBeenCalledWith(
-    '/vat-filings/versions/v1/xml',
-    'DPHDP3-2026-08.xml',
-  );
+
+it('creates an original from the selected period hash and keeps the downloaded version a draft', async () => {
+  vi.mocked(api.post).mockResolvedValueOnce({ ...draft, id: 'v1' });
+  renderReview('2026-01-01');
+  await selectPeriod('August', '2026');
+  fireEvent.click(await screen.findByRole('button', { name: 'Review form' }));
+  fireEvent.click(screen.getByRole('button', { name: 'Save new version and download XML' }));
+  expect(await screen.findByRole('button', { name: 'Mark as submitted' })).toBeVisible();
+  expect(api.post).toHaveBeenCalledWith('/vat-filings/versions', {
+    period: '2026-08', type: 'DPHDP3', mode: 'original', previousId: null, snapshotHash: 'checked',
+  });
+  expect(api.download).toHaveBeenCalledWith('/vat-filings/versions/v1/xml', 'DPHDP3-2026-08.xml');
+  expect(screen.queryByText('Submitted')).not.toBeInTheDocument();
 });
+
 it('offers a saved version download without recalculating current documents', async () => {
   vi.mocked(api.get).mockImplementation(async (endpoint) =>
     endpoint.endsWith('/workspace')
@@ -237,21 +190,20 @@ const draft = {
 };
 
 it('can retry a failed XML download from the committed draft without creating another version', async () => {
-  vi.mocked(api.post)
-    .mockResolvedValueOnce({ review, snapshotHash: 'checked', previousId: null })
-    .mockResolvedValueOnce(draft);
+  vi.mocked(api.post).mockResolvedValueOnce(draft);
   vi.mocked(api.download).mockRejectedValueOnce(new Error('offline')).mockResolvedValueOnce(undefined);
-  render(<MemoryRouter initialEntries={['/vat-filings?section=review']}><VatFilings /></MemoryRouter>);
-  fireEvent.click(await screen.findByRole('button', { name: 'Calculate and validate' }));
+  renderReview('2026-01-01');
+  await selectPeriod('August', '2026');
+  fireEvent.click(await screen.findByRole('button', { name: 'Review form' }));
   fireEvent.click(await screen.findByRole('button', { name: 'Save new version and download XML' }));
   expect(await screen.findByText('Draft')).toBeVisible();
-  expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+  expect(screen.getByRole('alert')).toHaveTextContent('The download failed');
   fireEvent.click(screen.getByRole('button', { name: 'Download XML' }));
   await waitFor(() => expect(api.download).toHaveBeenCalledTimes(2));
   expect(vi.mocked(api.download).mock.calls.map(([url]) => url)).toEqual([
     '/vat-filings/versions/draft-id/xml', '/vat-filings/versions/draft-id/xml',
   ]);
-  expect(api.post).toHaveBeenCalledTimes(2);
+  expect(api.post).toHaveBeenCalledTimes(1);
 });
 
 function openHistory(versions: object[] = [draft]) {
@@ -339,12 +291,16 @@ it('keeps the record and offers a reload on a concurrent submission', async () =
 });
 
 it('identifies the submitted comparison, shows removed documents and downloads that exact version', async () => {
-  vi.mocked(api.post).mockResolvedValue({
-    review, previousId: 'submitted-id', previousSubmittedOn: '2026-09-10', changed: true,
-    changes: { profile: true, documents: ['missing'], removed: [{ id: 'missing', number: 'INV-123' }] },
+  renderReview('2026-01-01', 'monthly', {
+    forms: [{
+      ...returnForm, previousId: 'submitted-id', previousSubmittedOn: '2026-09-10', changed: true,
+      changes: { profile: true, documents: ['missing'], removed: [{ id: 'missing', number: 'INV-123' }] },
+    }, ...periodData('2026-08').forms.slice(1)],
+    versions: [{ ...draft, status: 'archived', submitted_on: '2026-09-10' }],
   });
-  render(<MemoryRouter initialEntries={['/vat-filings?section=review']}><VatFilings /></MemoryRouter>);
-  fireEvent.click(await screen.findByRole('button', { name: 'Calculate and validate' }));
+  await selectPeriod('August', '2026');
+  fireEvent.click(await screen.findByRole('button', { name: 'Details and versions' }));
+  expect(screen.queryByText('More options')).not.toBeInTheDocument();
   expect(await screen.findByText(/Comparison with the last version submitted on/)).toBeVisible();
   expect(screen.getByText(/Document INV-123/)).toBeVisible();
   fireEvent.click(screen.getByRole('button', { name: 'Download last submitted XML' }));
@@ -759,28 +715,14 @@ it('requires a new §79 confirmation when the registration date changes and reta
 });
 
 it('shows the reviewed first return dates and distinguishes the deduction from the asset value', async () => {
-  vi.mocked(api.post).mockResolvedValue({
-    review: {
-      ...review,
-      period: '2027-01',
-      partialPeriod: { from: '2027-01-15', to: '2027-01-31' },
-      rows: {
-        45: { base: 0, tax: 168000, documents: [] },
-        47: { base: 1000000, tax: 210000, documents: [] },
-      },
+  renderReview('2027-01-15', 'monthly', {
+    rows: {
+      45: { base: 0, tax: 168000, documents: [] },
+      47: { base: 1000000, tax: 210000, documents: [] },
     },
-    snapshotHash: 'first-return',
-    previousId: null,
   });
-  render(
-    <MemoryRouter initialEntries={['/vat-filings?section=review']}>
-      <VatFilings />
-    </MemoryRouter>,
-  );
-  await selectPeriod('January', '2027');
-  fireEvent.click(
-    screen.getByRole('button', { name: 'Calculate and validate' }),
-  );
+  fireEvent.click(await screen.findByRole('radio', { name: 'January 2027' }));
+  fireEvent.click(await screen.findByRole('button', { name: 'Review form' }));
   expect(
     await screen.findByText('Partial return from 1/15/2027 to 1/31/2027'),
   ).toBeInTheDocument();
@@ -790,4 +732,33 @@ it('shows the reviewed first return dates and distinguishes the deduction from t
   expect(screen.getByRole('row', { name: /47.*asset/i })).toHaveTextContent(
     '210,000',
   );
+});
+
+it('requires confirmation for an inline expense decision and refreshes the same period', async () => {
+  renderReview('2026-01-01', 'monthly', {
+    forms: periodData('2026-08').forms.map(f => ({ ...f, blocked: true })),
+    issues: [{ code: 'review_document', severity: 'blocker', documentId: 'n1', direction: 'received' }],
+    documents: [{ id: 'n1', direction: 'received', number: 'N1', purchase: {
+      supplier: 'Supplier', sourceNumber: '123', vatId: 'CZ00000027', taxPoint: '2026-08-03',
+      tax: 210, total: 1210, fingerprint: 'source',
+    } }],
+  });
+  await selectPeriod('August', '2026');
+  fireEvent.click(await screen.findByText(/Decide on a deduction of/));
+  const full = screen.getByRole('button', { name: /Full deduction · August 2026/ });
+  fireEvent.click(full);
+  expect(api.put).not.toHaveBeenCalled();
+  const date = screen.getByLabelText('Document receipt date');
+  fireEvent.change(date, { target: { value: '2026-09-10' } });
+  expect(full).toBeDisabled();
+  fireEvent.change(date, { target: { value: '2026-08-04' } });
+  fireEvent.click(screen.getByRole('checkbox', { name: /I confirm the details/ }));
+  vi.mocked(api.get).mockResolvedValueOnce(periodData('2026-08'));
+  fireEvent.click(full);
+  await waitFor(() => expect(screen.queryByText(/Decide on a deduction of/)).not.toBeInTheDocument());
+  expect(api.put).toHaveBeenCalledWith('/vat-filings/documents/received/n1', expect.objectContaining({
+    deduction: 'full', claimPeriod: '2026-08', receivedDate: '2026-08-04', deductibleTax: 210,
+    fingerprint: 'source', snapshotHash: 'checked', classification: 'domestic', vatId: 'CZ00000027',
+  }));
+  expect(api.get).toHaveBeenLastCalledWith('/vat-filings/period?period=2026-08');
 });

@@ -170,7 +170,7 @@ Sign in using `password123` unless you set `SEED_PASSWORD`. Both accounts share 
 - The only expense is `N-AUTO` (CZK 1,000,000 plus CZK 210,000 VAT). Delivery, tax point and first use are 20 January 2027. The invoice arrives on 21 January. The example assumes a direct purchase from a Czech VAT payer, no advance payments and exclusive use for taxable business supplies.
 - On 27 January 2027 both accounts issue `FV20270101` for CZK 100,000 plus 21% VAT (CZK 21,000). The dashboard shows CZK 121,000 received on 29 January. The sale appears on row 1 and in control statement section A4.
 
-In [VAT filings](http://localhost:5173/vat-filings?section=review), select **January 2027**, **VAT return**, **Original**, then **Calculate and validate**. Compare the return and control statement with **Saved versions**. The [Financial Administration calendar](https://financnisprava.gov.cz/cs/danovy-kalendar.aspx?month=0&year=2027) lists 25 February 2027 as the January filing deadline. Never submit the synthetic XML.
+In [VAT Overview](http://localhost:5173/vat-filings?section=overview&period=2027-01), check the automatic review for **January 2027**. Expand the return and control statement in turn and compare each calculation with its saved versions. The [Financial Administration calendar](https://financnisprava.gov.cz/cs/danovy-kalendar.aspx?month=0&year=2027) lists 25 February 2027 as the January filing deadline. Never submit the synthetic XML.
 
 | Login | First return period | Deduction | Control statement |
 | --- | --- | --- | --- |
@@ -187,7 +187,7 @@ With the [local development setup](#local-development-setup) running and its dis
 (cd backend && SEED_CONFIRM_LOCAL=1 bun run seed --scenario registration)
 ```
 
-Sign in as `registration_test@example.invalid` with `password123` unless you set `SEED_PASSWORD`. Open [VAT filings](http://localhost:5173/vat-filings?section=review). Select **January 2027**, **VAT return** and **Original**, then calculate and validate. Expect a partial return for **15–31 January**, warnings including an unreviewed purchase, and no blockers. The January return and control statement in **Saved versions** preserve the initial values for comparison.
+Sign in as `registration_test@example.invalid` with `password123` unless you set `SEED_PASSWORD`. Open [VAT Overview for January 2027](http://localhost:5173/vat-filings?section=overview&period=2027-01) and expand **VAT return**. Expect a partial return for **15–31 January**, warnings including an unreviewed purchase, and no blockers. The January return and control statement in **Saved versions** preserve the initial values for comparison.
 
 | Check | Expected initial result in CZK |
 | --- | --- |
@@ -199,7 +199,7 @@ Sign in as `registration_test@example.invalid` with `password123` unless you set
 | January control statement | A4 for the sale, B2 with `pomer="A"` and VAT of 1,260 for `N-POMER`, B3 with VAT of 840 for `N-PLNY`. No `N-AUTO` entry |
 | February return | No rows 45 or 47 and no refund |
 
-Try each edit from the initial state, save the document and recalculate January.
+Try each edit from the initial state, save the document and check the updated January overview.
 
 - Change **N-POMER** to 80% business use. Row 65 increases to **149,520**. Restore 60% before the next check.
 - Open **N-ZASOBY** from the warning. Select ordinary domestic VAT, Czechia, receipt on 9 January 2027, full deduction and the §79(1) property confirmation. Leave fixed asset unset. Row 45 increases to **169,050** and row 65 to **150,150**. The warning for this document disappears.

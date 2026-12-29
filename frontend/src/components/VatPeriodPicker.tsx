@@ -10,7 +10,7 @@ import {
 } from '../utils/vatFilingForm';
 
 interface Props {
-  profile: FilingProfile | null;
+  profile: Pick<FilingProfile, 'frequency' | 'effectiveFrom' | 'status'>;
   period: string;
   type: FilingType;
   disabled: boolean;

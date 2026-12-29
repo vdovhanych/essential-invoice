@@ -18,6 +18,8 @@ vi.mock('../utils/api', () => ({
   },
 }));
 
+vi.mock('../context/AuthContext', () => ({ useAuth: () => ({ user: { vatPayer: false } }) }));
+
 vi.mock('../context/AIContext', () => ({
   useAI: () => ({ aiStatus: { available: false }, draftReminder: vi.fn() }),
 }));

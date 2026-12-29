@@ -7,10 +7,8 @@ import {
 } from '../utils/vatFilingForm';
 import {
   ChartColumn,
-  FileCheck2,
   Files,
   History,
-  ListChecks,
   UserRound,
 } from 'lucide-react';
 import { useAuth } from '../context/AuthContext';
@@ -23,17 +21,15 @@ import { formatCurrency, formatDate } from '../utils/format';
 import { SettingsGroup, SettingsRow } from '../components/SettingsList';
 import StickySaveBar from '../components/StickySaveBar';
 import ExpenseVatEditor from '../components/ExpenseVatEditor';
-import VatVersions, { type VatVersion, type VersionAction } from '../components/VatVersions';
+import VatVersions, { updateVersion, type VatVersion, type VersionAction } from '../components/VatVersions';
 import VatDashboard from '../components/VatDashboard';
 import { pragueDate, showVatNavigation } from '../utils/invoiceVat';
-import VatPeriodPicker from '../components/VatPeriodPicker';
+import { SavedReview, type SavedDetail } from '../components/VatReview';
 import type {
   FilingDocument,
   FilingMetadata,
   FilingProfile,
-  FilingReview,
   FilingSnapshot,
-  FilingType,
 } from '../types/vatFiling';
 
 const emptyMetadata: FilingMetadata = {
@@ -53,19 +49,6 @@ const emptyMetadata: FilingMetadata = {
   exchangeRateDate: '',
   exchangeRateSource: 'recorded',
   reviewedFingerprint: '',
-};
-type ReviewData = {
-  applicability?: { type: FilingType; applicable: boolean; reason: string }[];
-  review: FilingReview;
-  snapshotHash: string;
-  previousId: string | null;
-  previousSubmittedOn: string | null;
-  changed: boolean | null;
-  changes: {
-    profile: boolean;
-    documents: string[];
-    removed: { id: string; number: string }[];
-  } | null;
 };
 type Lists = {
   activities?: { c_nace: string; naz_nace: string }[];
@@ -90,7 +73,7 @@ function VatNavigation({ section, choose, busy = false, showOverview }: {
     <>
       <div>
         <h1 className="text-2xl font-semibold text-text">{t('common:nav.vat')}</h1>
-        {(section === 'review' || section === 'versions') && (
+        {(section === 'versions') && (
           <p className="mt-2 text-sm text-text-muted">{t('intro')}</p>
         )}
       </div>
@@ -101,7 +84,6 @@ function VatNavigation({ section, choose, busy = false, showOverview }: {
         {(
           [
             ['overview', ChartColumn],
-            ['review', ListChecks],
             ['documents', Files],
             ['profile', UserRound],
             ['versions', History],
@@ -130,7 +112,7 @@ function VatNavigation({ section, choose, busy = false, showOverview }: {
   );
 }
 
-// Opening the overview needs only the summary, not all documents and saved filings.
+// The period endpoint includes all three forms without the editor’s full ledger and code lists.
 export default function VatFilings() {
   const { user } = useAuth();
   const [params, setParams] = useSearchParams();
@@ -140,22 +122,26 @@ export default function VatFilings() {
   const periods = showVatNavigation(user) && frequency && effectiveFrom
     ? availableFilingPeriods({ frequency, effectiveFrom }) : [];
 
-  if (!frequency || !periods.length || (section && section !== 'overview')) {
+  if (!frequency || !periods.length || (section && !['overview', 'review'].includes(section))) {
     return <FilingWorkspace showOverview={periods.length > 0} />;
   }
 
   const requested = params.get('period') ?? '';
   const current = periodForDate(pragueDate(), frequency);
-  const period = periods.includes(requested) ? requested : (periods.find(p => p >= current) ?? periods[periods.length - 1]);
+  const currentAvailable = periods.find(p => p >= current) ?? periods[periods.length - 1];
+  const automatic = !periods.includes(requested);
+  const lastClosed = periods.filter(p => p < current).pop();
+  const period = automatic ? (lastClosed ?? currentAvailable) : requested;
   return (
     <div className="max-w-6xl mx-auto space-y-5 pb-24">
       <VatNavigation section="overview" showOverview choose={next => {
         if (next !== 'overview') setParams({ section: next, period });
       }} />
       <VatDashboard
-        key={user?.id}
+        key={String(user?.id) + (automatic ? '-default' : '-selected')}
         period={period}
-        periods={periods}
+        currentIfFiled={automatic && period !== currentAvailable ? currentAvailable : undefined}
+        profile={{ frequency, effectiveFrom: effectiveFrom!, status: user?.vatFilingStatus ?? 'payer' }}
         onPeriodChange={next => setParams({ section: 'overview', period: next }, { replace: true })}
       />
     </div>
@@ -182,28 +168,22 @@ function FilingWorkspace({ showOverview }: { showOverview: boolean }) {
   const [profile, setProfile] = useState<FilingProfile>(blankProfile);
   const [versions, setVersions] = useState<VatVersion[]>([]);
   const [period, setPeriod] = useState('');
-  const [type, setType] = useState<FilingType>('DPHDP3');
-  const [mode, setMode] = useState('original');
-  const [review, setReview] = useState<ReviewData | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const [metadata, setMetadata] = useState<FilingMetadata>(emptyMetadata);
   const [buckets, setBuckets] = useState<FilingDocument['buckets']>([]);
-  const [savedDetail, setSavedDetail] = useState<{
-    calculation: FilingReview;
-    snapshot: FilingSnapshot;
-  } | null>(null);
+  const [savedDetail, setSavedDetail] = useState<SavedDetail | null>(null);
   const requestedSection = params.get('section');
   const section =
     requestedSection &&
-    ['review', 'documents', 'profile', 'versions'].includes(requestedSection)
+    ['documents', 'profile', 'versions'].includes(requestedSection)
       ? requestedSection
       : workspace && !workspace.profile
         ? 'profile'
-        : 'review';
+        : 'overview';
   const [documentSearch, setDocumentSearch] = useState('');
   const selected = workspace?.documents.find(
-    (d) => d.id === params.get('document'),
+    (d) => d.id === params.get('document') && (!params.has('direction') || d.direction === params.get('direction')),
   );
   const [pendingOnly, setPendingOnly] = useState(false);
   const search = documentSearch.trim().toLocaleLowerCase();
@@ -263,7 +243,6 @@ function FilingWorkspace({ showOverview }: { showOverview: boolean }) {
         ? requested
         : initialFilingPeriod(data.profile);
     });
-    setReview(null);
   }
   useEffect(() => {
     void load().catch(reportError);
@@ -307,16 +286,13 @@ function FilingWorkspace({ showOverview }: { showOverview: boolean }) {
 
   function changeVersion(version: VatVersion, op: VersionAction, submittedOn?: string) {
     void action(async () => {
-      const url = `${endpoint}/versions/${version.id}`;
+      const updated = await updateVersion(version, op, submittedOn);
       if (op === 'delete') {
-        await api.delete(url, { confirm: true });
         setVersions(current => current.filter(v => v.id !== version.id));
       } else {
-        const updated = await api.post(`${url}/${op}`, submittedOn ? { submittedOn } : {});
         setVersions(current => current.map(v => v.id === version.id ? { ...v, ...updated } : v));
       }
       setSavedDetail(null);
-      setReview(null);
       toast.success(t('history.success.' + op));
     });
   }
@@ -326,25 +302,6 @@ function FilingWorkspace({ showOverview }: { showOverview: boolean }) {
     setSavedDetail(null);
     setParams({ section: value, ...(period ? { period } : {}), ...(id ? { document: id } : {}) });
   };
-  async function saveDraft({ review, snapshotHash }: ReviewData) {
-    const saved: VatVersion = await api.post(`${endpoint}/versions`, {
-      period: review.period,
-      type: review.type,
-      mode: review.mode,
-      snapshotHash,
-    });
-    // The draft is committed. A failed download should only retry its XML.
-    setVersions(current => [saved, ...current]);
-    setReview(null);
-    try {
-      await api.download(`${endpoint}/versions/${saved.id}/xml`, `${review.type}-${review.period}.xml`);
-      toast.success(t('exportSaved'));
-    } catch {
-      choose('versions');
-      toast.error(t('draftDownloadFailed'));
-    }
-  }
-
   function updateProfile(name: keyof FilingProfile, value: string) {
     setProfile(previous => {
       const updated = { ...previous, [name]: value };
@@ -427,132 +384,9 @@ function FilingWorkspace({ showOverview }: { showOverview: boolean }) {
       </select>
     </label>
   );
-  const documentLink = (id: string) => {
-    const d = (savedDetail?.snapshot?.documents || workspace?.documents)?.find(
-      (d) => d.id === id,
-    );
-    return (
-      <button
-        key={id}
-        type="button"
-        className="text-accent underline text-sm mr-3 py-1 break-all"
-        onClick={() => choose('documents', id)}
-      >
-        {d?.number || id}
-      </button>
-    );
-  };
-  const showReview = (r: FilingReview) => (
-    <div className="space-y-4">
-      <p className="text-sm text-text-muted">{t(`reasons.${r.reason}`)}</p>
-      {r.partialPeriod && (
-        <p className="text-sm font-medium tabular-nums">
-          {t('partialPeriod', {
-            from: formatDate(`${r.partialPeriod.from}T00:00:00`),
-            to: formatDate(`${r.partialPeriod.to}T00:00:00`),
-          })}
-        </p>
-      )}
-      <ul className="space-y-2" aria-label={t('validation')}>
-        {r.issues.map((issue, index) => (
-          <li
-            key={index}
-            className={`rounded-lg p-3 text-sm ${issue.severity === 'blocker' ? 'bg-danger-bg text-danger' : 'bg-surface-sunken text-text-secondary'}`}
-          >
-            <strong>{t(issue.severity)}: </strong>
-            {t(`issues.${issue.code}`)}{' '}
-            {issue.field && <span>({t(`fields.${issue.field}`)})</span>}{' '}
-            {issue.documentId
-              ? documentLink(issue.documentId)
-              : issue.severity === 'blocker' && (
-                  <button
-                    type="button"
-                    className="underline ml-2"
-                    onClick={() => choose('profile')}
-                  >
-                    {t('editTaxpayer')}
-                  </button>
-                )}
-          </li>
-        ))}
-      </ul>
-      <div className="overflow-x-auto">
-        <table className="w-full text-sm tabular-nums">
-          <thead>
-            <tr className="text-left text-text-muted">
-              <th className="p-2">{t('row')}</th>
-              <th className="p-2">{t('base')}</th>
-              <th className="p-2">{t('tax')}</th>
-              <th className="p-2">{t('documents')}</th>
-            </tr>
-          </thead>
-          <tbody>
-            {r.type === 'DPHDP3'
-              ? Object.entries(r.rows).map(([n, row]) => (
-                  <tr key={n} className="border-t border-border">
-                    <th className="p-2 text-left">
-                      {n}
-                      {['45', '47', '50', '51', '62', '63', '64', '65'].includes(n) && (
-                        <span className="block font-normal text-text-muted">
-                          {t(`rows.${n}`)}
-                        </span>
-                      )}
-                    </th>
-                    <td className="p-2 whitespace-nowrap">
-                      {formatCurrency(row.base)}
-                    </td>
-                    <td className="p-2 whitespace-nowrap">
-                      {formatCurrency(row.tax)}
-                    </td>
-                    <td className="p-2">{row.documents.map(documentLink)}</td>
-                  </tr>
-                ))
-              : r.statement
-                  .filter((s) =>
-                    r.type === 'DPHSHV' ? s.section === 'R' : s.section !== 'R',
-                  )
-                  .map((row, i) => (
-                    <tr key={i} className="border-t border-border">
-                      <th className="p-2 text-left">{row.section}</th>
-                      <td className="p-2" colSpan={2}>
-                        {Object.entries(row.attributes).map(([k, v]) => (
-                          <div key={k}>
-                            <span className="text-text-muted">
-                              {t(`attributes.${k}`, { defaultValue: k })}:{' '}
-                            </span>
-                            {typeof v === 'number'
-                              ? new Intl.NumberFormat(
-                                  i18n.language === 'cs' ? 'cs-CZ' : 'en-US',
-                                  { maximumFractionDigits: 2 },
-                                ).format(v)
-                              : v}
-                          </div>
-                        ))}
-                      </td>
-                      <td className="p-2">{row.documents.map(documentLink)}</td>
-                    </tr>
-                  ))}
-          </tbody>
-        </table>
-      </div>
-      <details>
-        <summary className="cursor-pointer py-2 text-sm">
-          {t('reconciliation')}
-        </summary>
-        <ul className="text-sm tabular-nums">
-          {r.reconciliation.map((c) => (
-            <li key={c.code}>
-              {c.code}: {formatCurrency(c.expected)} /{' '}
-              {formatCurrency(c.actual)} — {t(c.passed ? 'passed' : 'failed')}
-            </li>
-          ))}
-        </ul>
-      </details>
-    </div>
-  );
   return (
     <div className="max-w-6xl mx-auto space-y-5 pb-24">
-      <VatNavigation section={section} busy={busy} choose={choose} showOverview={showOverview} />
+      <VatNavigation section={section} busy={busy} choose={choose} showOverview={showOverview || !!workspace?.profile && workspace.profile.status !== 'nonpayer'} />
       {error && (
         <div
           role="alert"
@@ -588,6 +422,8 @@ function FilingWorkspace({ showOverview }: { showOverview: boolean }) {
                 profile.effectiveFrom !== workspace.profile?.effectiveFrom
               )
                 setPeriod(initialFilingPeriod(profile));
+              if (params.get('returnTo') === 'overview' && profile.status !== 'nonpayer')
+                choose('overview');
               toast.success(t('saved'));
             });
           }}
@@ -788,7 +624,8 @@ function FilingWorkspace({ showOverview }: { showOverview: boolean }) {
                   ...(selected.direction === 'received' ? { buckets } : {}),
                 },
               );
-              await load();
+              if (params.get('returnTo') === 'overview') choose('overview');
+              else await load();
               toast.success(t('saved'));
             });
           }}
@@ -1065,154 +902,23 @@ function FilingWorkspace({ showOverview }: { showOverview: boolean }) {
           </button>
         </form>
       )}
-      {workspace && section === 'review' && (
-        <section className="card space-y-5">
-          {period ? (
-            <VatPeriodPicker
-              profile={workspace.profile}
-              period={period}
-              type={type}
-              disabled={busy}
-              onChange={(next) => {
-                setPeriod(next);
-                setParams({ section: 'review', period: next }, { replace: true });
-                setReview(null);
-                setError('');
-              }}
-            />
-          ) : (
-            <div className="rounded-xl bg-surface-sunken p-4 text-sm">
-              <p>{t('noPeriods')}</p>
-              <button
-                className="mt-2 text-accent-link underline"
-                disabled={busy}
-                onClick={() => choose('profile')}
-              >
-                {t('editTaxpayer')}
-              </button>
+      {workspace && section === 'overview' && (
+        workspace.profile && workspace.profile.status !== 'nonpayer' && period
+          ? <VatDashboard profile={workspace.profile} period={period} onPeriodChange={next => {
+              setPeriod(next);
+              setParams({ section: 'overview', period: next }, { replace: true });
+            }} />
+          : <div className="card text-sm">
+              <p>{t(workspace.profile ? 'noPeriods' : 'issues.profile_required')}</p>
+              <button className="btn btn-secondary mt-2" onClick={() => choose('profile')}>{t('editTaxpayer')}</button>
             </div>
-          )}
-          <div className="grid items-end gap-4 border-t border-border pt-5 sm:grid-cols-2 lg:grid-cols-[1fr_1fr_auto]">
-            <label className="label mb-0 min-w-0">
-              {t('filingType')}
-              <select
-                className="input mt-1 min-w-0"
-                disabled={busy}
-                value={type}
-                onChange={(e) => {
-                  setType(e.target.value as FilingType);
-                  if (e.target.value === 'DPHSHV') setMode('original');
-                  setReview(null);
-                }}
-              >
-                {(['DPHDP3', 'DPHKH1', 'DPHSHV'] as const).map((f) => (
-                  <option key={f} value={f}>
-                    {t(f)}
-                  </option>
-                ))}
-              </select>
-            </label>
-            <label className="label mb-0 min-w-0">
-              {t('filingMode')}
-              <select
-                className="input mt-1 min-w-0"
-                disabled={busy}
-                value={mode}
-                onChange={(e) => {
-                  setMode(e.target.value);
-                  setReview(null);
-                }}
-              >
-                <option value="original">{t('original')}</option>
-                <option value="replacement" disabled={type === 'DPHSHV'}>
-                  {t('replacement')}
-                </option>
-              </select>
-            </label>
-            <button
-              className="btn btn-primary flex min-h-[42px] items-center justify-center gap-2 sm:col-span-2 lg:col-span-1"
-              disabled={busy || !period}
-              onClick={() =>
-                void action(async () => {
-                  setReview(null);
-                  setReview(
-                    await api.post(`${endpoint}/review`, {
-                      period,
-                      type,
-                      mode,
-                    }),
-                  );
-                })
-              }
-            >
-              <FileCheck2 className="size-4" aria-hidden="true" />
-              {t(busy ? 'loading' : 'calculate')}
-            </button>
-          </div>
-          <details className="text-sm text-text-secondary">
-            <summary className="cursor-pointer">{t('supportedScope')}</summary>
-            <p className="mt-2">{t('scope')}</p>
-          </details>
-          {review && (
-            <>
-              {review.applicability && (
-                <div className="grid sm:grid-cols-3 gap-3">
-                  {review.applicability.map((f) => (
-                    <div
-                      key={f.type}
-                      className="rounded-xl border border-border p-3"
-                    >
-                      <strong className="text-sm">{t(f.type)}</strong>
-                      <p className="text-sm mt-1 text-text-muted">
-                        {t(`reasons.${f.reason}`)}
-                      </p>
-                    </div>
-                  ))}
-                </div>
-              )}
-              {showReview(review.review)}
-              <div className="space-y-1 rounded-xl bg-surface-sunken p-4 text-sm">
-                {review.previousId && review.previousSubmittedOn ? (
-                  <>
-                    <h3 className="font-semibold text-text">
-                      {t('history.comparedWith', { date: formatDate(review.previousSubmittedOn + 'T00:00:00') })}
-                    </h3>
-                    <p>{t(review.changed ? 'changed' : 'unchanged')}</p>
-                    {review.changes?.profile && <p>{t('profileChanged')}</p>}
-                    {review.changes?.documents.map(id => {
-                      const removed = review.changes?.removed?.find(d => d.id === id);
-                      return removed
-                        ? <p key={id}>{t('history.removed', { number: removed.number })}</p>
-                        : documentLink(id);
-                    })}
-                    <button className="min-h-11 text-accent-link underline" disabled={busy}
-                      onClick={() => void downloadVersion(review.previousId!, review.review.type, review.review.period)}>
-                      {t('history.downloadPrevious')}
-                    </button>
-                  </>
-                ) : <p className="text-text-muted">{t('firstVersion')}</p>}
-              </div>
-              <button
-                className="btn btn-primary"
-                disabled={
-                  busy ||
-                  !review.review.applicable ||
-                  review.review.issues.some((i) => i.severity === 'blocker')
-                }
-                onClick={() => void action(() => saveDraft(review))}
-              >
-                {t('generate')}
-              </button>
-            </>
-          )}
-        </section>
       )}
       {workspace && section === 'versions' && (
         <section className="space-y-3">
           <VatVersions
             versions={versions}
             busy={busy}
-            onReview={() => choose('review')}
+            onReview={() => choose('overview')}
             onClearDetail={() => setSavedDetail(null)}
             onInspect={v => void action(async () => {
               setSavedDetail(await api.get(`${endpoint}/versions/${v.id}`));
@@ -1220,38 +926,7 @@ function FilingWorkspace({ showOverview }: { showOverview: boolean }) {
             onDownload={v => void downloadVersion(v.id, v.filing_type, v.period)}
             onChange={changeVersion}
           />
-          {savedDetail && (
-            <div className="card space-y-4">
-              <h2 className="font-semibold">{t('snapshot')}</h2>
-              <p className="text-sm">
-                {savedDetail.snapshot?.profile?.firstName}{' '}
-                {savedDetail.snapshot?.profile?.lastName} ·{' '}
-                {savedDetail.snapshot?.profile?.vatId}
-              </p>
-              {showReview(savedDetail.calculation)}
-              <details>
-                <summary className="cursor-pointer py-2">
-                  {t('documents')}
-                </summary>
-                {savedDetail.snapshot?.documents?.map((d) => (
-                  <div
-                    key={d.id}
-                    className="border-t border-border py-3 text-sm"
-                  >
-                    <strong>
-                      {d.number} · {d.clientName}
-                    </strong>
-                    <p>
-                      {formatCurrency(d.total, d.currency)} ·{' '}
-                      {t(
-                        `options.${d.metadata?.classification || 'unsupported'}`,
-                      )}
-                    </p>
-                  </div>
-                ))}
-              </details>
-            </div>
-          )}
+          {savedDetail && <SavedReview savedDetail={savedDetail} />}
         </section>
       )}
     </div>

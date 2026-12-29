@@ -1,6 +1,7 @@
+import { api } from '../utils/api';
 import { useEffect, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
-import { formatDate, formatDateTime } from '../utils/format';
+import { formatCurrency, formatDate, formatDateTime } from '../utils/format';
 import { pragueDate } from '../utils/invoiceVat';
 
 export interface VatVersion {
@@ -11,15 +12,25 @@ export interface VatVersion {
   schema_version: string;
   created_at: string;
   submitted_on: string | null;
+  matches_snapshot?: boolean;
+  paid_on?: string | null;
+  paid_amount?: number | null;
   status: 'draft' | 'submitted' | 'archived';
 }
 
 export type VersionAction = 'mark-submitted' | 'delete' | 'archive' | 'restore';
+export function updateVersion(version: VatVersion, op: VersionAction, submittedOn?: string) {
+  const url = '/vat-filings/versions/' + version.id;
+  return op === 'delete'
+    ? api.delete(url, { confirm: true })
+    : api.post(url + '/' + op, submittedOn ? { submittedOn } : {});
+}
+
 type Confirmation = { version: VatVersion; action: 'mark-submitted' | 'delete' };
 interface Props {
   versions: VatVersion[];
   busy: boolean;
-  onReview: () => void;
+  onReview?: () => void;
   onInspect: (version: VatVersion) => void;
   onDownload: (version: VatVersion) => void;
   onClearDetail: () => void;
@@ -103,8 +114,8 @@ export default function VatVersions({ versions, busy, onReview, onInspect, onDow
       {!visible.length && (
         <div className="card text-sm text-text-muted">
           {t(archived ? 'history.emptyArchive' : versions.length ? 'history.emptyActive' : 'noVersions')}{' '}
-          {!archived && <button className="min-h-11 text-accent-link underline" disabled={busy} onClick={onReview}>
-            {t('review')}
+          {!archived && onReview && <button className="min-h-11 text-accent-link underline" disabled={busy} onClick={onReview}>
+            {t('overview')}
           </button>}
         </div>
       )}
@@ -124,6 +135,11 @@ export default function VatVersions({ versions, busy, onReview, onInspect, onDow
               {v.submitted_on && <p className="mt-1 text-sm text-text-secondary">
                 {t('history.submittedOn', { date: formatDate(v.submitted_on + 'T00:00:00') })}
               </p>}
+              {v.paid_on && v.paid_amount != null && <p className="mt-1 text-sm text-success tabular-nums">
+                {t('payment.recorded', { amount: formatCurrency(v.paid_amount), date: formatDate(v.paid_on + 'T00:00:00') })}
+              </p>}
+              {v.status === 'draft' && v.matches_snapshot === false &&
+                <p className="mt-1 text-sm text-danger">{t('flow.olderDraft')}</p>}
               {archived && !v.submitted_on && <p className="mt-1 text-sm text-text-secondary">{t('history.draft')}</p>}
             </div>
             <div className="flex flex-wrap gap-2">
