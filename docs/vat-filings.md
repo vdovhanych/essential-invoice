@@ -41,7 +41,15 @@ For an unreviewed ordinary CZK expense with sufficient supplier details, confirm
 
 On **New expense**, the default **Decide later** leaves the document for review. For ordinary domestic purchases you can record the decision immediately. Check the supplier's document number and VAT ID, confirm the tax point and receipt date, and choose a full, proportional or zero deduction. A claim defaults to the first available period covering both dates. You can defer it to another eligible period. For a fixed asset, also record the kind and date put into use. For EUR, check the separate tax-point rate. For a purchase from a Czech nonpayer, choose the dedicated option and record zero VAT at 0%.
 
-If validation fails, correct the form and save again. No expense has been created by the failed review. A later source change, including marking the expense paid, requires a fresh review. For a registration claim, reverse charge or another special case, choose **Save and open in VAT** and complete the review there.
+If validation fails, correct the form and save again. No expense has been created by the failed review. A later source change, including marking the expense paid, requires a fresh review. For reverse charge or another special case, choose **Save and open in VAT** and complete the review there.
+
+### Review a document with AI
+
+1. On a new expense, attach a PDF, JPEG or PNG and start extraction. For a saved expense, open **VAT → Documents** and choose **Autofill from attachment with AI**. The app sends the attachment to your configured provider only when you request extraction.
+2. Check the supplier's VAT ID, document number, dates, currency, classification and each rate in the VAT recap. If the amounts conflict, check the source expense. Existing mixed rates are preserved. The VAT editor rejects a conflicting document number, currency or totals and lets you discard a suggestion.
+3. Enter when you actually received the document. For a saved expense the VAT editor prefers a previously reviewed receipt date and then the date in Expenses. Without either, the manual editor suggests the issue date for you to check. Extraction leaves a missing receipt date blank.
+4. Choose your deduction and verify the period and any business-use percentage. If the tax point precedes registration, check the proposed registration treatment against your records. Confirm any fixed asset and when you put it into use. The server calculates the deduction.
+5. Confirm the details and save. Changes to the proposal require a new confirmation. **Decide later** saves the expense without a reviewed deduction. Edited expenses and special transactions open the full VAT editor for confirmation when you choose **Save and open in VAT**.
 
 ## First return and asset purchases
 

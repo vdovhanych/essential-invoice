@@ -1,6 +1,6 @@
 import { normalizeDocument } from './vatFilingData';
 import { periodBounds, reviewFiling, supportedPeriods, validDate } from './vatFiling';
-import { filingAmounts, validBusinessPercent } from './vatDeduction';
+import { filingAmounts, validBusinessPercent, validRegistrationClaim } from './vatDeduction';
 import type { FilingMetadata, FilingProfile } from './vatFilingTypes';
 
 export class ExpenseReviewError extends Error {}
@@ -9,8 +9,8 @@ function reject(code: string): never {
   throw new ExpenseReviewError(code);
 }
 
-// The shortcut is for ordinary domestic purchases. Use the full workspace
-// for registration claims, reverse charge and other special regimes.
+// Ordinary domestic purchases, including explicitly confirmed §79 claims.
+// Special regimes still use the full VAT workspace.
 export function expenseDeduction(
   row: Record<string, unknown>, profile: FilingProfile | null, vatPayer: boolean, value: unknown,
 ): FilingMetadata {
@@ -20,14 +20,20 @@ export function expenseDeduction(
   if (!value || typeof value !== 'object' || Array.isArray(value)) reject('deduction_decision');
   const input = value as Record<string, unknown>;
   const allowed = ['classification', 'deduction', 'businessPercent', 'receivedDate', 'claimPeriod',
-    'vatId', 'exchangeRate', 'exchangeRateDate', 'exchangeRateSource', 'assetKind', 'assetUseDate'];
+    'vatId', 'exchangeRate', 'exchangeRateDate', 'exchangeRateSource', 'assetKind', 'assetUseDate',
+    'registrationClaim', 'registrationDate'];
   if (Object.keys(input).some(k => !allowed.includes(k))) reject('deduction_decision');
 
   const d = normalizeDocument(row, 'received');
   const taxPoint = d.deliveryDate;
-  if (!validDate(taxPoint) || taxPoint < profile.effectiveFrom ||
-      taxPoint < supportedPeriods.from || taxPoint > supportedPeriods.to) reject('tax_point');
-  if (!validDate(input.receivedDate)) reject('receipt_date');
+  const { registrationClaim, registrationDate } = input;
+  const registration = registrationClaim === 'property' || registrationClaim === 'investment';
+  if (!validDate(taxPoint) || taxPoint > supportedPeriods.to ||
+      (!registration && (taxPoint < profile.effectiveFrom || taxPoint < supportedPeriods.from))) reject('tax_point');
+  if (registration ? registrationDate !== profile.effectiveFrom :
+      registrationClaim !== undefined || registrationDate !== undefined) reject('registration_claim');
+  if (!validDate(input.receivedDate) || (d.receivedDate && input.receivedDate !== d.receivedDate))
+    reject('receipt_date');
   const { deduction, classification } = input;
   if (classification !== 'domestic' && classification !== 'nonpayer_domestic') reject('unsupported_classification');
   if (deduction !== 'full' && deduction !== 'partial' && deduction !== 'none') reject('deduction_decision');
@@ -67,12 +73,14 @@ export function expenseDeduction(
     vatId: String(input.vatId ?? '').replace(/\s/g, '').toUpperCase(),
     taxPoint, receivedDate: input.receivedDate, reference: '', reverseChargeCode: '',
     deduction, deductibleTax: 0, claimPeriod,
+    ...(registration && { registrationClaim, registrationDate: profile.effectiveFrom }),
     ...(deduction === 'partial' && { businessPercent: Number(input.businessPercent) }),
     ...(assetKind && { assetKind, assetUseDate: String(assetUseDate) }),
     exchangeRate, exchangeRateDate: foreign ? taxPoint : '',
     exchangeRateSource: foreign && input.exchangeRateSource === 'cnb' ? 'cnb' : 'recorded',
     reviewedFingerprint: d.fingerprint,
   };
+  if (registration && !validRegistrationClaim(metadata, profile.effectiveFrom)) reject('registration_claim');
   if (claim) metadata.deductibleTax = filingAmounts(d.buckets, metadata, exchangeRate).deductibleTax;
 
   // Run the same document, receipt, asset and supplier checks as the return.

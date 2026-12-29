@@ -27,6 +27,22 @@
     "error": "Could not load the VAT overview.",
     "newExpense": "New expense"
   },
+  "ai": {
+    "title": "AI VAT suggestion",
+    "hint": "Check the details against the document and choose whether to claim VAT. You can edit the suggestion.",
+    "choose": "Choose a deduction…",
+    "needDates": "Enter the tax point and receipt date",
+    "supplierMismatch": "The contact has a different VAT ID ({{vatId}}). Check the supplier.",
+    "confirm": "I have checked the details and confirm the VAT treatment and deduction.",
+    "confirmRegistration": "I have checked the details and confirm eligibility for a deduction on registration under §79.",
+    "missingReceipt": "The receipt date is missing. Enter the date you actually received the document.",
+    "sameAsIssue": "I received it on the issue date",
+    "useExpenseDate": "Use the date from Expenses ({{date}})",
+    "legacyReceipt": "Suggested from the issue date. Change it if you received the document on another day.",
+    "amounts": "Could not verify the amounts or VAT breakdown. Check the currency, bases, rates and tax manually.",
+    "extract": "Autofill from attachment with AI",
+    "discard": "Discard suggestion"
+  },
   "expense": {
     "title": "VAT deduction",
     "later": "Decide later",
@@ -255,6 +271,8 @@
     "eu_services": "EU B2B services to VAT-registered recipients require a recapitulative statement."
   },
   "errors": {
+    "ai_failed": "AI could not read the attachment. Try again or enter the details manually.",
+    "ai_mismatch": "The attachment does not match the expense. Check the document number, currency and amounts in Expenses.",
     "version_state": "The version status changed. Reload the saved versions.",
     "submission_date": "Enter a submission date between the creation date and today.",
     "confirm_delete": "Confirm deletion of the draft.",

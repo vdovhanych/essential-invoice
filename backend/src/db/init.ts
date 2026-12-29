@@ -378,6 +378,9 @@ export async function initializeDatabase() {
       ALTER TABLE users ADD COLUMN IF NOT EXISTS session_version INTEGER NOT NULL DEFAULT 0;
       ALTER TABLE users ADD COLUMN IF NOT EXISTS vat_filing_profile JSONB;
       ALTER TABLE invoices ADD COLUMN IF NOT EXISTS vat_filing JSONB;
+      -- Receipt can differ from both invoice issue and tax point. Do not
+      -- infer it retrospectively from legacy issue dates.
+      ALTER TABLE expenses ADD COLUMN IF NOT EXISTS received_date DATE;
       ALTER TABLE expenses ADD COLUMN IF NOT EXISTS vat_filing JSONB;
       ALTER TABLE expenses ADD COLUMN IF NOT EXISTS vat_breakdown JSONB;
       -- Preserve supplier-recorded amounts, including historical rounding. Never backfill deductions.

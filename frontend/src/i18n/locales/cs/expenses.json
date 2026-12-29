@@ -10,7 +10,7 @@
       "number": "Číslo",
       "supplier": "Dodavatel",
       "invoiceNumber": "Číslo faktury",
-      "issueDate": "Datum přijetí",
+      "issueDate": "Datum vystavení",
       "dueDate": "Splatnost",
       "amount": "Částka",
       "status": "Stav"
@@ -39,7 +39,7 @@
       "title": "Údaje nákladu",
       "supplierInvoiceNumber": "Číslo faktury dodavatele",
       "supplierInvoiceNumberPlaceholder": "FV-2026001",
-      "issueDate": "Datum přijetí *",
+      "issueDate": "Datum vystavení *",
       "dueDate": "Datum splatnosti *",
       "currency": "Měna"
     },
@@ -120,7 +120,8 @@
       "title": "Údaje",
       "expenseNumber": "Číslo nákladu:",
       "invoiceNumber": "Číslo faktury:",
-      "issueDate": "Datum přijetí:",
+      "issueDate": "Datum vystavení:",
+      "receivedDate": "Datum obdržení dokladu:",
       "dueDate": "Datum splatnosti:",
       "paidAt": "Zaplaceno:"
     },

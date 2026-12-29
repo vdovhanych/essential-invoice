@@ -1,3 +1,4 @@
+import { validDate } from '../services/vatFiling';
 import { documentDate } from '../services/invoiceDocument';
 import { expenseVatBreakdown, expenseVatTotals } from '../utils/expenseVat';
 import { Router, Response } from 'express';
@@ -34,7 +35,7 @@ expenseRouter.get('/', async (req: AuthRequest, res: Response) => {
 
     let sql = `
       SELECT e.id, e.expense_number, e.supplier_invoice_number, e.status, e.currency,
-             e.client_id, e.issue_date, e.due_date, e.delivery_date,
+             e.client_id, e.issue_date, e.due_date, e.delivery_date, e.received_date,
              e.amount, e.vat_rate, e.vat_amount, e.total, e.vat_breakdown,
              e.exchange_rate, e.total_czk,
              e.description, e.notes, e.paid_at, e.created_at, e.updated_at,
@@ -81,6 +82,7 @@ expenseRouter.get('/', async (req: AuthRequest, res: Response) => {
       clientName: row.client_name,
       issueDate: row.issue_date ? documentDate(row.issue_date) : row.issue_date,
       dueDate: row.due_date ? documentDate(row.due_date) : row.due_date,
+      receivedDate: row.received_date ? documentDate(row.received_date) : null,
       deliveryDate: row.delivery_date ? documentDate(row.delivery_date) : row.delivery_date,
       amount: parseFloat(row.amount),
       vatRate: parseFloat(row.vat_rate),
@@ -135,6 +137,7 @@ expenseRouter.get('/:id', async (req: AuthRequest, res: Response) => {
       clientEmail: row.client_email,
       issueDate: row.issue_date ? documentDate(row.issue_date) : row.issue_date,
       dueDate: row.due_date ? documentDate(row.due_date) : row.due_date,
+      receivedDate: row.received_date ? documentDate(row.received_date) : null,
       deliveryDate: row.delivery_date ? documentDate(row.delivery_date) : row.delivery_date,
       amount: parseFloat(row.amount),
       vatRate: parseFloat(row.vat_rate),
@@ -165,6 +168,7 @@ expenseRouter.post('/',
   body('vatBreakdown').optional().custom(v => { expenseVatBreakdown(v); return true; }),
   body('issueDate').isISO8601(),
   body('deliveryDate').optional({ values: 'falsy' }).isISO8601({ strict: true }),
+  body('receivedDate').optional({ values: 'null' }).custom(validDate),
   body('dueDate').isISO8601(),
   body('amount').isNumeric().custom((value) => {
     if (parseFloat(value) <= 0) {
@@ -186,7 +190,7 @@ expenseRouter.post('/',
     }
 
     const {
-      clientId, issueDate, dueDate, deliveryDate, currency = 'CZK',
+      clientId, issueDate, dueDate, deliveryDate, receivedDate, currency = 'CZK',
       amount, vatRate = 21, supplierInvoiceNumber, vatReview,
       description, notes, fileData, fileName, fileMimeType
     } = req.body;
@@ -234,15 +238,15 @@ expenseRouter.post('/',
              status, currency, issue_date, due_date, delivery_date,
              amount, vat_rate, vat_amount, total,
              description, notes, file_data, file_name, file_mime_type,
-             exchange_rate, total_czk, vat_breakdown)
-             VALUES ($1, $2, $3, $4, 'unpaid', $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20)
+             exchange_rate, total_czk, vat_breakdown, received_date)
+             VALUES ($1, $2, $3, $4, 'unpaid', $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20, $21)
              RETURNING *`,
             [req.userId, clientId || null, expenseNumber, supplierInvoiceNumber || null,
              currency, issueDate, dueDate, deliveryDate || null,
              amount, vatRate, vatAmount, total,
              description || null, notes || null,
              fileData || null, fileName || null, fileMimeType || null,
-             exchangeRate, totalCzk, JSON.stringify(breakdown || [{rate:Number(vatRate),base:Number(amount),tax:Math.round(vatAmount*100)/100}])]
+             exchangeRate, totalCzk, JSON.stringify(breakdown || [{rate:Number(vatRate),base:Number(amount),tax:Math.round(vatAmount*100)/100}]), receivedDate ?? null]
           );
 
           if (vatReview === undefined) {
@@ -300,6 +304,8 @@ expenseRouter.post('/',
 expenseRouter.put('/:id',
   body('vatBreakdown').optional().custom(v => { expenseVatBreakdown(v); return true; }),
   body('issueDate').optional().isISO8601(),
+  body('deliveryDate').optional({ values: 'null' }).custom(validDate),
+  body('receivedDate').optional({ values: 'null' }).custom(validDate),
   body('dueDate').optional().isISO8601(),
   body('amount').optional().isNumeric().custom((value) => {
     if (parseFloat(value) <= 0) {
@@ -336,7 +342,7 @@ expenseRouter.put('/:id',
       }
 
       const {
-        clientId, issueDate, dueDate, deliveryDate, currency,
+        clientId, issueDate, dueDate, deliveryDate, receivedDate, currency,
         amount, vatRate, supplierInvoiceNumber,
         description, notes, fileData, fileName, fileMimeType
       } = req.body;
@@ -421,6 +427,7 @@ expenseRouter.put('/:id',
           exchange_rate = CASE WHEN $16::boolean THEN $17::decimal ELSE exchange_rate END,
           total_czk = CASE WHEN $16::boolean THEN $18::decimal ELSE total_czk END,
           vat_breakdown = COALESCE($21::jsonb, vat_breakdown),
+          received_date = CASE WHEN $23::boolean THEN $22::date ELSE received_date END,
           updated_at = CURRENT_TIMESTAMP
          WHERE id = $19 AND user_id = $20
          RETURNING *`,
@@ -431,7 +438,8 @@ expenseRouter.put('/:id',
           description, notes,
           fileData, fileName, fileMimeType,
           recalcCzk, exchangeRate, totalCzk,
-          req.params.id, req.userId, breakdown ? JSON.stringify(breakdown) : null
+          req.params.id, req.userId, breakdown ? JSON.stringify(breakdown) : null,
+          receivedDate ?? null, receivedDate !== undefined
         ]
       );
 

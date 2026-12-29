@@ -41,13 +41,13 @@ describe('Expenses Routes', () => {
   describe('deduction at creation', () => {
     const row = {
       id: 'received', expense_number: 'N1', supplier_invoice_number: 'FV1', currency: 'CZK', status: 'unpaid',
-      delivery_date: '2026-07-31', issue_date: '2026-08-01', due_date: '2026-08-20', amount: '150.00',
+      delivery_date: '2026-07-31', received_date: '2026-08-03', issue_date: '2026-08-01', due_date: '2026-08-20', amount: '150.00',
       vat_amount: '26.99', total: '176.99', client_id: null,
       vat_breakdown: [{ base: 100, rate: 21, tax: 20.99 }, { base: 50, rate: 12, tax: 6 }],
     };
     const review = { classification: 'domestic', deduction: 'partial', businessPercent: 50,
       receivedDate: '2026-08-03', claimPeriod: '2026-08', vatId: 'CZ00000027' };
-    const body = { issueDate: row.issue_date, deliveryDate: row.delivery_date, dueDate: row.due_date,
+    const body = { issueDate: row.issue_date, receivedDate: row.received_date, deliveryDate: row.delivery_date, dueDate: row.due_date,
       supplierInvoiceNumber: 'FV1', amount: 150, vatBreakdown: row.vat_breakdown, vatReview: review };
     beforeEach(() => {
       mockQuery.mockResolvedValueOnce({ rows: [{ count: '0' }] });
@@ -63,6 +63,7 @@ describe('Expenses Routes', () => {
       expect(r.body.deductibleTax).toBe(13.5);
       expect(dbQuery.mock.calls[0][0]).toBe('BEGIN');
       expect(dbQuery.mock.calls[1][1]).toEqual(['test-user-id']);
+      expect(dbQuery.mock.calls[2][1][20]).toBe(row.received_date);
       const [sql, params] = dbQuery.mock.calls[3];
       expect(sql).toContain('WHERE id = $2 AND user_id = $3');
       expect(params.slice(1)).toEqual(['received', 'test-user-id']);
@@ -81,6 +82,7 @@ describe('Expenses Routes', () => {
       [{ claimPeriod: '2026-07' }, 'claim_period'],
       [{ claimPeriod: '2027-01' }, 'claim_period'],
       [{ receivedDate: '2026-02-30' }, 'receipt_date'],
+      [{ receivedDate: '2026-08-04' }, 'receipt_date'],
       [{ classification: 'eu_service' }, 'unsupported_classification'],
       [{ vatId: 'DE123' }, 'cz_vat_required'],
     ])('rolls back invalid review fields %j', async (patch, code) => {
@@ -115,6 +117,13 @@ describe('Expenses Routes', () => {
     });
   });
 
+  it('rejects invalid receipt dates without querying the database', async () => {
+    const body = { issueDate: '2026-02-01', dueDate: '2026-02-10', amount: 100, receivedDate: '2026-02-30' };
+    await request(app).post('/expenses').send(body).expect(400);
+    await request(app).put('/expenses/e1').send(body).expect(400);
+    expect(mockQuery).not.toHaveBeenCalled();
+  });
+
   describe('GET /expenses', () => {
     it('should return list of expenses', async () => {
       mockQuery.mockResolvedValueOnce({
@@ -129,6 +138,7 @@ describe('Expenses Routes', () => {
           issue_date: '2026-02-01',
           due_date: '2026-02-15',
           delivery_date: null,
+          received_date: '2026-02-09',
           amount: '1000.00',
           vat_rate: '21.00',
           vat_amount: '210.00',
@@ -147,6 +157,7 @@ describe('Expenses Routes', () => {
 
       expect(response.status).toBe(200);
       expect(response.body).toHaveLength(1);
+      expect(response.body[0].receivedDate).toBe('2026-02-09');
       expect(response.body[0].expenseNumber).toBe('N20260201');
       expect(response.body[0].total).toBe(1210);
       expect(response.body[0].hasFile).toBe(true);
@@ -354,8 +365,8 @@ describe('Expenses Routes', () => {
 
       expect(mockConvertEurToCzk).not.toHaveBeenCalled();
       const params = mockQuery.mock.calls[1][1];
-      // exchange_rate and total_czk are the last two values before nothing else
-      expect(params.slice(-3,-1)).toEqual([null, null]);
+      // exchange_rate and total_czk precede the VAT breakdown and receipt date.
+      expect(params.slice(17, 19)).toEqual([null, null]);
     });
   });
 

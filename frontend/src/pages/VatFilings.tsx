@@ -13,13 +13,15 @@ import {
 } from 'lucide-react';
 import { useAuth } from '../context/AuthContext';
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
-import { Link, useSearchParams } from 'react-router-dom';
+import { Link, useLocation, useSearchParams } from 'react-router-dom';
 import { useTranslation } from 'react-i18next';
 import { toast } from 'sonner';
 import { api } from '../utils/api';
 import { formatCurrency, formatDate } from '../utils/format';
 import { SettingsGroup, SettingsRow } from '../components/SettingsList';
 import StickySaveBar from '../components/StickySaveBar';
+import VatAiImport from '../components/VatAiImport';
+import { registrationOption, suggestedMetadata, suggestedPeriod, type VatSuggestion } from '../utils/expenseVatSuggestion';
 import ExpenseVatEditor from '../components/ExpenseVatEditor';
 import VatVersions, { updateVersion, type VatVersion, type VersionAction } from '../components/VatVersions';
 import VatDashboard from '../components/VatDashboard';
@@ -151,6 +153,7 @@ export default function VatFilings() {
 function FilingWorkspace({ showOverview }: { showOverview: boolean }) {
   const { refreshUser } = useAuth();
   const actionPending = useRef(false);
+  const loadRevision = useRef(0);
   const { t, i18n } = useTranslation('vat');
   const [params, setParams] = useSearchParams();
   const [workspace, setWorkspace] = useState<
@@ -170,6 +173,9 @@ function FilingWorkspace({ showOverview }: { showOverview: boolean }) {
   const [period, setPeriod] = useState('');
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
+  const handoff = useRef<{ expenseId: string; suggestion: VatSuggestion } | null>(useLocation().state);
+  const [proposal, setProposal] = useState<{ previous: FilingMetadata; buckets: FilingDocument['buckets'] } | null>(null);
+  const [confirmed, setConfirmed] = useState(false);
   const [metadata, setMetadata] = useState<FilingMetadata>(emptyMetadata);
   const [buckets, setBuckets] = useState<FilingDocument['buckets']>([]);
   const [savedDetail, setSavedDetail] = useState<SavedDetail | null>(null);
@@ -193,6 +199,7 @@ function FilingWorkspace({ showOverview }: { showOverview: boolean }) {
         [d.number, d.sourceNumber, d.clientName].some(value => value?.toLocaleLowerCase().includes(search)))
     : [];
   const effective = workspace?.profile?.effectiveFrom;
+  const savedReceipt = selected?.metadata?.receivedDate || selected?.receivedDate;
   const beforeRegistration =
     workspace?.profile?.status === 'payer' &&
     effective &&
@@ -204,7 +211,7 @@ function FilingWorkspace({ showOverview }: { showOverview: boolean }) {
   const atRegistration =
     claiming && beforeRegistration && metadata.classification === 'domestic';
   const automatic =
-    atRegistration || metadata.deduction === 'partial' || !!metadata.assetKind;
+    !!proposal || atRegistration || metadata.deduction === 'partial' || !!metadata.assetKind;
   const approvalYear = Number(profile.effectiveFrom.slice(0, 4)) + 1;
   const showApproval = profile.status === 'payer' && profile.frequency === 'quarterly' &&
     availableFilingPeriods(profile).some((p) => p.startsWith(approvalYear + '-'));
@@ -227,11 +234,14 @@ function FilingWorkspace({ showOverview }: { showOverview: boolean }) {
     );
   };
   async function load() {
+    const revision = ++loadRevision.current;
     const [data, history, codes] = await Promise.all([
       api.get(`${endpoint}/workspace`),
       api.get(`${endpoint}/versions`),
       api.get(`${endpoint}/code-lists`),
     ]);
+    // A duplicate initial load must not erase a proposal after consuming the route state.
+    if (revision !== loadRevision.current) return;
     setWorkspace(data);
     setProfile(prefillFilingProfile(data.profile, data.profileDefaults));
     setVersions(history);
@@ -250,20 +260,55 @@ function FilingWorkspace({ showOverview }: { showOverview: boolean }) {
   // Initialize before the editor becomes interactive; a passive effect can
   // overwrite a first edit made immediately after the document appears.
   useLayoutEffect(() => {
-    if (selected) {
-      setMetadata({
-        ...emptyMetadata,
-        taxPoint: selected.deliveryDate || selected.issueDate,
-        vatId: selected.clientVatId,
-        ...selected.metadata,
-        ...(selected.metadata?.registrationDate !== effective && {
-          registrationClaim: undefined,
-          registrationDate: undefined,
-        }),
-      });
-      setBuckets(selected.buckets);
+    setProposal(null);
+    setConfirmed(false);
+    if (!selected) return;
+    const previous = {
+      ...emptyMetadata,
+      taxPoint: selected.deliveryDate || selected.issueDate,
+      vatId: selected.clientVatId,
+      ...selected.metadata,
+      ...(selected.direction === 'received' && {
+        receivedDate: savedReceipt || selected.issueDate || '',
+      }),
+      ...(selected.metadata?.registrationDate !== effective && {
+        registrationClaim: undefined,
+        registrationDate: undefined,
+      }),
+    };
+    setBuckets(selected.buckets);
+    const incoming = handoff.current;
+    if (selected.direction === 'received' && incoming?.expenseId === selected.id && incoming.suggestion) {
+      setProposal({ previous, buckets: selected.buckets });
+      setMetadata(suggestedMetadata(incoming.suggestion, selected, previous));
+      // Consume the handoff so opening the same URL again uses the saved review.
+      handoff.current = null;
+      setParams(params, { replace: true, state: null });
+    } else {
+      setMetadata(previous);
     }
-  }, [selected, effective]);
+  }, [selected, effective, savedReceipt]);
+
+  useEffect(() => {
+    if (!proposal || !claiming) return;
+    setMetadata(m => ({
+      ...m,
+      claimPeriod: suggestedPeriod(m, workspace?.profile),
+      registrationClaim: atRegistration ? registrationOption(m.taxPoint, effective) || undefined : undefined,
+    }));
+  }, [proposal, claiming, atRegistration, effective, metadata.taxPoint, metadata.receivedDate,
+    metadata.classification, workspace?.profile]);
+
+  function applySuggestion(ai: VatSuggestion, breakdown: FilingDocument['buckets'] | null) {
+    if (!selected) return;
+    setConfirmed(false);
+    setProposal({ previous: metadata, buckets });
+    const next = suggestedMetadata(ai, selected, metadata);
+    // Keep an unsaved receipt correction already made in this editor.
+    if (metadata.receivedDate !== (savedReceipt || selected.issueDate)) next.receivedDate = metadata.receivedDate;
+    setMetadata(next);
+    if (breakdown?.length && buckets.length <= 1) setBuckets(breakdown);
+  }
   async function action(work: () => Promise<void>) {
     if (actionPending.current) return;
     actionPending.current = true;
@@ -331,6 +376,7 @@ function FilingWorkspace({ showOverview }: { showOverview: boolean }) {
       <input
         className="input mt-1 min-w-0"
         type={inputType}
+        required={!!proposal && (name === 'taxPoint' || name === 'receivedDate')}
         maxLength={150}
         step={inputType === 'number' ? '0.0001' : undefined}
         value={metadata[name] ?? ''}
@@ -606,13 +652,18 @@ function FilingWorkspace({ showOverview }: { showOverview: boolean }) {
       {workspace && section === 'documents' && selected && (
         <form
           className="card space-y-5"
+          onChange={event => {
+            if (event.target.name !== 'aiConfirmed') setConfirmed(false);
+          }}
           onSubmit={(e) => {
             e.preventDefault();
+            if (proposal && (!confirmed || metadata.deduction === 'unknown' || !metadata.receivedDate || !metadata.taxPoint)) return;
             void action(async () => {
               await api.put(
                 `${endpoint}/documents/${selected.direction}/${selected.id}`,
                 {
                   ...metadata,
+                  ...(proposal && metadata.deduction === 'full' && { calculateDeduction: true }),
                   registrationClaim: atRegistration
                     ? metadata.registrationClaim
                     : undefined,
@@ -635,7 +686,7 @@ function FilingWorkspace({ showOverview }: { showOverview: boolean }) {
               {selected.number} · {selected.clientName}
             </h2>
             <Link
-              className="text-accent underline"
+              className="text-accent-link underline"
               to={`/${selected.direction === 'issued' ? 'invoices' : 'expenses'}/${selected.id}`}
             >
               {t('openDocument')}
@@ -645,6 +696,26 @@ function FilingWorkspace({ showOverview }: { showOverview: boolean }) {
             {t('metadataHint')}{' '}
             {formatCurrency(selected.total, selected.currency)}
           </p>
+          {selected.direction === 'received' && selected.hasFile && !proposal && (
+            <VatAiImport key={selected.id} document={selected} busy={busy} action={action} onImport={applySuggestion} />
+          )}
+          {proposal && (
+            <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl bg-accent-tint p-3">
+              <div className="space-y-1 text-sm">
+                <h3 className="font-semibold text-accent-link">{t('ai.title')}</h3>
+                <p className="text-text-secondary">{t('ai.hint')}</p>
+                {metadata.vatId && selected.clientVatId && metadata.vatId !== selected.clientVatId &&
+                  <p className="text-danger">{t('ai.supplierMismatch', { vatId: selected.clientVatId })}</p>}
+              </div>
+              <button type="button" className="btn btn-secondary" disabled={busy} onClick={() => {
+                setMetadata(proposal.previous);
+                setBuckets(proposal.buckets);
+                setProposal(null);
+                setConfirmed(false);
+              }}>{t('ai.discard')}</button>
+            </div>
+          )}
+          <fieldset disabled={busy} className="min-w-0 space-y-5">
           <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
             {metaSelect('classification', [
               'unsupported',
@@ -699,7 +770,25 @@ function FilingWorkspace({ showOverview }: { showOverview: boolean }) {
               metaField('reverseChargeCode')}
             {selected.direction === 'received' && (
               <>
-                {metaField('receivedDate', 'date')}
+                <div>
+                  {metaField('receivedDate', 'date')}
+                  {!proposal && !savedReceipt && metadata.receivedDate === selected.issueDate &&
+                    <p className="mt-1 text-xs text-text-secondary">{t('ai.legacyReceipt')}</p>}
+                  {proposal && !metadata.receivedDate &&
+                    <p className="mt-1 text-xs text-text-secondary">{t('ai.missingReceipt')}</p>}
+                  {((selected.receivedDate && selected.receivedDate !== metadata.receivedDate) ||
+                    (proposal && !metadata.receivedDate && selected.issueDate)) && (
+                    <button type="button" className="mt-1 py-1 text-left text-xs text-accent-link underline"
+                      onClick={() => {
+                        setConfirmed(false);
+                        setMetadata({ ...metadata, receivedDate: selected.receivedDate || selected.issueDate });
+                      }}>
+                      {selected.receivedDate
+                        ? t('ai.useExpenseDate', { date: formatDate(selected.receivedDate + 'T00:00:00') })
+                        : t('ai.sameAsIssue')}
+                    </button>
+                  )}
+                </div>
                 {metaSelect('deduction', [
                   'unknown',
                   'full',
@@ -764,6 +853,7 @@ function FilingWorkspace({ showOverview }: { showOverview: boolean }) {
                         {t('fields.claimPeriod')}
                         <select
                           className="input mt-1 min-w-0"
+                          required={!!proposal}
                           value={metadata.claimPeriod}
                           onChange={(e) =>
                             setMetadata({
@@ -843,6 +933,7 @@ function FilingWorkspace({ showOverview }: { showOverview: boolean }) {
                   className="btn btn-secondary self-end"
                   onClick={() =>
                     void action(async () => {
+                      setConfirmed(false);
                       const r = await api.get(
                         `${endpoint}/exchange-rate?date=${metadata.taxPoint}`,
                       );
@@ -877,7 +968,7 @@ function FilingWorkspace({ showOverview }: { showOverview: boolean }) {
               )}
               {metadata.assetKind && <p>{t('assetHint')}</p>}
               <p>{t('autoHint')}</p>
-              {selected.metadata &&
+              {!proposal && selected.metadata &&
                 selected.metadata.reviewedFingerprint ===
                   selected.fingerprint &&
                 (!selected.metadata.registrationClaim ||
@@ -894,10 +985,16 @@ function FilingWorkspace({ showOverview }: { showOverview: boolean }) {
             </div>
           )}
           {selected.direction === 'received' && (
-            <ExpenseVatEditor buckets={buckets} onChange={setBuckets} />
+            <ExpenseVatEditor buckets={buckets} onChange={value => { setConfirmed(false); setBuckets(value); }} />
           )}
           <p className="text-sm text-text-muted">{t('scope')}</p>
-          <button className="btn btn-primary" disabled={busy}>
+          {proposal && <label className="flex items-start gap-2 text-sm text-text">
+            <input type="checkbox" name="aiConfirmed" className="mt-0.5 size-4 shrink-0 accent-accent" required
+              disabled={metadata.deduction === 'unknown'} checked={confirmed} onChange={e => setConfirmed(e.target.checked)} />
+            {t(atRegistration ? 'ai.confirmRegistration' : 'ai.confirm')}
+          </label>}
+          </fieldset>
+          <button className="btn btn-primary" disabled={busy || (!!proposal && !confirmed)}>
             {t(busy ? 'saving' : 'saveReview')}
           </button>
         </form>

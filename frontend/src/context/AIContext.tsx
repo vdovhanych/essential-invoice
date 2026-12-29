@@ -1,3 +1,4 @@
+import type { FilingMetadata, TaxBucket } from '../types/vatFiling';
 import React, { createContext, useContext, useState, useCallback } from 'react';
 import { useAuth } from './AuthContext';
 
@@ -16,11 +17,24 @@ export interface ExtractedExpense {
   supplierInvoiceNumber: string | null;
   issueDate: string | null;
   dueDate: string | null;
-  currency: string | null;
+  currency: 'CZK' | 'EUR' | null;
   amount: number | null;
   vatRate: number | null;
   total: number | null;
   description: string | null;
+  supplierVatId: string | null;
+  supplierCountry: string | null;
+  taxPoint: string | null;
+  receivedDate: string | null;
+  vatAmount: number | null;
+  vatBreakdown: TaxBucket[] | null;
+  classification: FilingMetadata['classification'] | null;
+  documentKind: FilingMetadata['documentKind'] | null;
+  assetKind: FilingMetadata['assetKind'] | null;
+  assetUseDate: string | null;
+  reverseChargeCode: string | null;
+  exchangeRate: number | null;
+  checkAmounts: boolean;
 }
 
 export type ReminderTone = 'auto' | 'friendly' | 'neutral' | 'firm';

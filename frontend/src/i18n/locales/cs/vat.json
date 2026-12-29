@@ -27,6 +27,22 @@
     "error": "Přehled DPH se nepodařilo načíst.",
     "newExpense": "Nový náklad"
   },
+  "ai": {
+    "title": "Návrh DPH od AI",
+    "hint": "Zkontrolujte údaje podle dokladu a vyberte, zda uplatníte odpočet. Návrh můžete upravit.",
+    "choose": "Vyberte odpočet…",
+    "needDates": "Doplňte DUZP a datum obdržení",
+    "supplierMismatch": "V kontaktu je jiné DIČ ({{vatId}}). Ověřte dodavatele.",
+    "confirm": "Zkontroloval(a) jsem údaje a potvrzuji zařazení i odpočet DPH.",
+    "confirmRegistration": "Zkontroloval(a) jsem údaje a potvrzuji splnění podmínek pro odpočet při registraci podle § 79.",
+    "missingReceipt": "Na dokladu chybí datum obdržení. Doplňte, kdy jste ho skutečně dostali.",
+    "sameAsIssue": "Obdržel(a) jsem doklad v den vystavení",
+    "useExpenseDate": "Použít datum z nákladu ({{date}})",
+    "legacyReceipt": "Navrženo podle data vystavení. Pokud jste doklad dostali jindy, datum upravte.",
+    "amounts": "Částky nebo rozpis DPH se nepodařilo ověřit. Zkontrolujte měnu, základ, sazby a daň ručně.",
+    "extract": "Předvyplnit z přílohy pomocí AI",
+    "discard": "Zahodit návrh"
+  },
   "expense": {
     "title": "Odpočet DPH",
     "later": "Rozhodnout později",
@@ -255,6 +271,8 @@
     "eu_services": "B2B služby v EU příjemcům registrovaným k dani vyžadují souhrnné hlášení."
   },
   "errors": {
+    "ai_failed": "Přílohu se nepodařilo načíst pomocí AI. Zkuste to znovu nebo údaje vyplňte ručně.",
+    "ai_mismatch": "Údaje z přílohy nesouhlasí s nákladem. Zkontrolujte číslo dokladu, měnu a částky v Nákladech.",
     "version_state": "Stav verze se změnil. Načtěte znovu uložené verze.",
     "submission_date": "Zadejte datum podání od vytvoření verze do dnešního dne.",
     "confirm_delete": "Potvrďte smazání konceptu.",

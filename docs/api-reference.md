@@ -118,13 +118,16 @@ Schedule dates are returned as `YYYY-MM-DD`. Changing the start date or day of m
 - `POST /api/expenses/:id/cancel` - Cancel expense
 - `POST /api/expenses/:id/mark-unpaid` - Mark expense as unpaid
 
+Expense creation and updates accept an optional `receivedDate` (`YYYY-MM-DD` or `null`). The list and detail include it separately from `issueDate` and `deliveryDate`. Omitting it on update preserves the saved value. Sending `null` clears it. An explicit receipt date must match an inline review on creation.
+
 ### Optional VAT review on creation
 
 Omit `vatReview` from `POST /api/expenses` to decide later. For an ordinary domestic expense, a registered individual payer can supply `deliveryDate` (tax point, `YYYY-MM-DD`) and a `vatReview` object. The server validates the stored expense and the user's filing profile, computes the deduction in CZK and saves both records in one transaction. The response includes `deductibleTax` when reviewed. A rejected review returns `422` with a filing issue code and rolls back the expense.
 
 - Set `classification` to `domestic`, provide `supplierInvoiceNumber` on the expense and set `deduction` to `full`, `partial` or `none`. Include `receivedDate` and the supplier's `vatId` where required. For `nonpayer_domestic`, enter zero VAT and rate and choose `none`.
 - Claims need `claimPeriod` in the profile's frequency, covering or following both the tax point and receipt. Only `partial` takes `businessPercent` (integer 1–99). Optional `assetKind` (`movable`, `immovable`, `car`) requires `assetUseDate`. Omit the period and asset fields for `none`.
-- For domestic VAT on EUR expenses include `exchangeRate` and `exchangeRateDate` matching `deliveryDate`. Set `exchangeRateSource` to `cnb` for a CNB lookup or `recorded` for a manual entry (default). The separate accounting conversion still uses the issue date. Send registration claims, reverse charge and other special cases through the document review route after creation.
+- For domestic VAT on EUR expenses include `exchangeRate` and `exchangeRateDate` matching `deliveryDate`. Set `exchangeRateSource` to `cnb` for a CNB lookup or `recorded` for a manual entry (default). The separate accounting conversion still uses the issue date. Send reverse charge and other special cases through the document review route after creation.
+- For a confirmed domestic registration claim, include `registrationClaim` (`property` or `investment`), `registrationDate` matching the stored effective date and `claimPeriod` equal to the registration month. The server applies the same checks and asset adjustment as the filing review.
 
 ## Payments
 
@@ -158,6 +161,8 @@ Omit `vatReview` from `POST /api/expenses` to decide later. For an ordinary dome
 - `GET /api/ai/status` - Check AI feature availability
 - `POST /api/ai/tax-advisor` - Czech tax advisor chat (personalized with the user's VAT status, paušální daň settings, and revenue)
 - `POST /api/ai/extract-expense` - Extract expense fields from an uploaded document (PDF/JPEG/PNG, max 5MB; returns `extracted` object)
+  - The response includes nullable `supplierVatId`, `supplierCountry`, `taxPoint`, `receivedDate`, `vatAmount`, `vatBreakdown` (rate, base and tax per rate), `exchangeRate`, `classification`, `documentKind`, `reverseChargeCode`, `assetKind` and `assetUseDate` alongside the original expense fields.
+  - If `checkAmounts` is true, the amount, rate, tax, gross and breakdown are withheld for manual review. Extraction creates no records and returns no deduction decision, registration claim or review fingerprint.
 - `POST /api/ai/draft-reminder` - Draft a payment reminder email for a sent/overdue invoice (returns `subject` and `body`). Accepts an optional `tone` of `auto` (default, chosen from how overdue the invoice is), `friendly`, `neutral` or `firm`
 
 ## VAT filing workspace
@@ -166,7 +171,7 @@ All `/api/vat-filings` routes require authentication and operate only on the cur
 
 | Method and path | Behavior |
 | --- | --- |
-| `GET /api/vat-filings/workspace` | Taxpayer profile, configured VAT-payer flag (including future registrations) and normalized documents with source fingerprints and reviewed metadata, plus editable `profileDefaults` and `profileSourceAddress` from the existing user profile (not confirmed filing data). Attachments and credentials are excluded. |
+| `GET /api/vat-filings/workspace` | Taxpayer profile, configured VAT-payer flag (including future registrations) and normalized documents with source fingerprints and reviewed metadata, plus editable `profileDefaults` and `profileSourceAddress` from the existing user profile (not confirmed filing data). Received documents with a stored attachment have `hasFile: true`. Attachment contents and credentials are excluded. |
 | `GET /api/vat-filings/period?period=YYYY-MM` | Same period rules and balance fields as `/summary`. Adds `deadline` (Prague calendar date), `snapshotHash`, `forms`, merged `issues` with affected `types`, `rows`, `statement`, `reconciliation`, linked `documents` and period-only `versions` with `matches_snapshot` for the whole source snapshot. Each form carries `type`, `applicable`, `reason`, `blocked`, `canReplace` and the submission comparison below. The response includes the submitted return balance in `payment` and earlier unrecorded balances in `outstanding`. Eligible unreviewed domestic expenses include `purchase` details for an explicit deduction decision. |
 | `PUT /api/vat-filings/payments/:period` | Record the full outstanding balance with `{ versionId, amount, paidOn }` for the latest submitted DPHDP3. The amount must match the positive remaining CZK amount. The ISO date cannot be after today in Prague. Returns 204. |
 | `DELETE /api/vat-filings/payments/:period` | Remove the last recorded payment with `{ versionId, amount, paidOn, confirm: true }` matching the first payment entry. Returns 204. |
@@ -175,7 +180,7 @@ All `/api/vat-filings` routes require authentication and operate only on the cur
 | `GET /api/vat-filings/summary?period=YYYY-MM` | Use `YYYY-QN` for quarterly profiles. Returns `period`, `from`, `to`, `outputVat`, `deduction`, `payable`, `excess` (CZK, return rows 62–65), distinct `excludedDocuments` with blocking issues, `hasFilingBlockers` for overall issues and excluded `drafts`. Excludes blocked documents from amounts. Returns 400 for invalid periods or frequency mismatches and 409 without a usable registration. |
 | `GET /api/vat-filings/code-lists` | Bundled official offices, branches, countries and activity codes overlapping the supported period for editing. |
 | `PUT /api/vat-filings/profile` | Replace the filing profile; synchronizes `vat_payer` while preserving unrelated company settings. |
-| `PUT /api/vat-filings/documents/:direction/:id` | Save explicit tax review; direction is `issued` or `received`. Requires current source `fingerprint`. Pass the optional period `snapshotHash` to reject stale quick-review decisions with 409. Received documents may include `buckets`; the breakdown and metadata are saved atomically against the updated fingerprint, preserving historical totals. |
+| `PUT /api/vat-filings/documents/:direction/:id` | Save explicit tax review; direction is `issued` or `received`. Requires current source `fingerprint`. Pass the optional period `snapshotHash` to reject stale quick-review decisions with 409. Received documents may include `buckets`; the breakdown and metadata are saved atomically against the updated fingerprint, preserving historical totals. For a received document with `deduction: "full"`, `calculateDeduction: true` requests server calculation from the recorded buckets and reviewed exchange rate. |
 | `PUT /api/vat-filings/expenses/:id/breakdown` | Save `{ buckets, fingerprint }`; requires sums to match existing base/tax/total exactly. |
 | `GET /api/vat-filings/exchange-rate?date=YYYY-MM-DD` | Existing CNB EUR/CZK service, for an explicitly selected tax date. |
 | `POST /api/vat-filings/review` | Calculate and validate `{ period, type, mode }`. Returns `review`, `applicability`, `snapshotHash`, `previousId`, `previousSubmittedOn`, `changed` and `changes`. |
